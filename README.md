@@ -52,7 +52,32 @@ The app's program, folder and ID keep the project's first name, JellyOld.
 **Settings**
 - Video quality and audio bitrate, preferred languages, subtitle size, autoplay, storage and account.
 
-## 1. Set up the build tools (on a Mac)
+## Install from a release
+
+You need a jailbroken iPad 1 and a Jellyfin server on your network. Download the `.ipa` from the
+[latest release](https://github.com/tranquilbigfoot/rabbit-ears/releases/latest), then use one of these.
+The app is only ad-hoc signed.
+
+**With AppSync:** install AppSync from Cydia, then install the `.ipa` with an installer such as `appinst`
+or iFile. This route hasn't been tested.
+
+**Over SSH:** this needs OpenSSH on the iPad. Change the default `alpine` password first. An `.ipa` is a zip
+file, so unpack it and copy the app to `/Applications`:
+
+    unzip RabbitEars-*.ipa -d RabbitEars
+    ssh root@<ipad-ip> "rm -rf /Applications/JellyOld.app"
+    scp -O -r RabbitEars/Payload/JellyOld.app root@<ipad-ip>:/Applications/
+    ssh root@<ipad-ip> "chmod -R 755 /Applications/JellyOld.app && su mobile -c uicache"
+
+Current Macs also need `-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa` on `ssh` and `scp`.
+Always remove the old copy first: iOS kills an app whose program was overwritten in place.
+If the icon doesn't appear, respring or reboot.
+
+## Build from source
+
+This needs a Mac.
+
+### 1. Set up the build tools
 
 1. Install [Theos](https://theos.dev/docs/installation).
 2. Put Apple's `iPhoneOS8.4.sdk` in `$THEOS/sdks`. Copy it from the Xcode 6.4 disk image
@@ -62,7 +87,7 @@ The app's program, folder and ID keep the project's first name, JellyOld.
    Xcode 26.4.1 (`pkgutil --expand-full`), then copy `usr/bin/ld-classic` to `$THEOS/ld-classic/bin/`, and
    `usr/lib/libtapi.dylib` and `usr/lib/libswiftDemangle.dylib` to `$THEOS/ld-classic/lib/`.
 
-## 2. Build
+### 2. Build
 
     export THEOS=~/theos
     make stage
@@ -70,20 +95,13 @@ The app's program, folder and ID keep the project's first name, JellyOld.
 The app is built at `.theos/_/Applications/JellyOld.app`. Two warnings are expected: that the toolchain
 lacks `ld-classic`, and that `libroot.a` was built for a newer iOS.
 
-## 3. Install on the iPad
+### 3. Install on the iPad
 
-The iPad needs OpenSSH. Change the default `alpine` password first. Current Macs also need
-`-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa` on `ssh` and `scp`.
+Follow the **Over SSH** steps above, copying `.theos/_/Applications/JellyOld.app` in place of
+`RabbitEars/Payload/JellyOld.app`. Copying the app is simpler than `make package`, because old `dpkg` on
+iOS 5 may not read the .deb's compression.
 
-    ssh root@<ipad-ip> "rm -rf /Applications/JellyOld.app"
-    scp -O -r .theos/_/Applications/JellyOld.app root@<ipad-ip>:/Applications/
-    ssh root@<ipad-ip> "chmod -R 755 /Applications/JellyOld.app && su mobile -c uicache"
-
-Always remove the old copy first: iOS kills an app whose program was overwritten in place.
-If the icon doesn't appear, respring or reboot. Copying the app is simpler than `make package`, because
-old `dpkg` on iOS 5 may not read the .deb's compression.
-
-## 4. Sign in
+## Sign in
 
 Enter the server as `address:8096`, then your Jellyfin username and password, or tap **Use Quick Connect**
 and type the code it shows into Jellyfin on a device where you are already signed in. The user needs permission to
