@@ -1,0 +1,254 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+  <!-- ===== WOOD ===== -->
+  <linearGradient id="woodBase" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#c07a3c"/>
+    <stop offset="0.45" stop-color="#9a5624"/>
+    <stop offset="1" stop-color="#6b3918"/>
+  </linearGradient>
+  <filter id="woodGrain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.0015 0.02" numOctaves="2" seed="3" result="warp"/>
+    <feTurbulence type="fractalNoise" baseFrequency="0.004 0.16" numOctaves="5" seed="11" result="n"/>
+    <feDisplacementMap in="n" in2="warp" scale="90" xChannelSelector="R" yChannelSelector="G" result="d"/>
+    <feColorMatrix in="d" type="matrix" values="0 0 0 0 0.17  0 0 0 0 0.07  0 0 0 0 0.02  4.6 0 0 0 -1.95"/>
+  </filter>
+  <filter id="woodLight" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.003 0.09" numOctaves="4" seed="21" result="n"/>
+    <feColorMatrix in="n" type="matrix" values="0 0 0 0 1  0 0 0 0 0.78  0 0 0 0 0.5  -2.6 0 0 0 1.05"/>
+  </filter>
+  <radialGradient id="woodVig" cx="0.5" cy="0.45" r="0.8">
+    <stop offset="0.55" stop-color="#000" stop-opacity="0"/>
+    <stop offset="1" stop-color="#1c0b00" stop-opacity="0.55"/>
+  </radialGradient>
+  <linearGradient id="woodSheen" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity="0.16"/>
+    <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+  </linearGradient>
+
+  <!-- ===== BEZEL ===== -->
+  <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fbfbfb"/>
+    <stop offset="0.18" stop-color="#e6e6e8"/>
+    <stop offset="0.55" stop-color="#b4b4b9"/>
+    <stop offset="1" stop-color="#76767c"/>
+  </linearGradient>
+  <linearGradient id="bezelEdge" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="1"/>
+    <stop offset="0.3" stop-color="#ffffff" stop-opacity="0.15"/>
+    <stop offset="1" stop-color="#000000" stop-opacity="0.45"/>
+  </linearGradient>
+  <filter id="brushed" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.004 0.9" numOctaves="2" seed="5"/>
+    <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.2 1.25"/>
+  </filter>
+  <linearGradient id="innerRing" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#050505"/>
+    <stop offset="0.6" stop-color="#2b2b2e"/>
+    <stop offset="1" stop-color="#6a6a70"/>
+  </linearGradient>
+
+  <!-- ===== SCREEN ===== -->
+  <radialGradient id="screenBg" cx="0.5" cy="0.42" r="0.75">
+    <stop offset="0" stop-color="#2a86b8"/>
+    <stop offset="0.45" stop-color="#14598f"/>
+    <stop offset="1" stop-color="#05204a"/>
+  </radialGradient>
+  <radialGradient id="screenVig" cx="0.5" cy="0.5" r="0.75">
+    <stop offset="0.6" stop-color="#000" stop-opacity="0"/>
+    <stop offset="1" stop-color="#000" stop-opacity="0.6"/>
+  </radialGradient>
+  <linearGradient id="screenTopShade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#000" stop-opacity="0.55"/>
+    <stop offset="1" stop-color="#000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="glare" x1="0" y1="0" x2="0.35" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity="0.50"/>
+    <stop offset="1" stop-color="#fff" stop-opacity="0.07"/>
+  </linearGradient>
+  <pattern id="scan" width="6" height="6" patternUnits="userSpaceOnUse">
+    <rect width="6" height="2" fill="#000" opacity="0.08"/>
+  </pattern>
+  <clipPath id="bellClip"><path d="M320 424 C320 258 410 164 512 164 C614 164 704 258 704 424 A 48 40 0 0 1 608 430 A 48 40 0 0 1 512 436 A 48 40 0 0 1 416 430 A 48 40 0 0 1 320 424 Z"/></clipPath>
+  <clipPath id="screenClip"><rect x="124" y="112" width="776" height="604" rx="88"/></clipPath>
+  <clipPath id="bezelClip"><rect x="76" y="64" width="872" height="700" rx="130"/></clipPath>
+
+  <!-- ===== JELLYFISH ===== -->
+  <linearGradient id="bell" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f6eeff"/>
+    <stop offset="0.35" stop-color="#d9c1fa"/>
+    <stop offset="0.8" stop-color="#9a68e6"/>
+    <stop offset="1" stop-color="#7c46d6"/>
+  </linearGradient>
+  <radialGradient id="bellInner" cx="0.5" cy="0.95" r="0.6">
+    <stop offset="0" stop-color="#5b2bb8" stop-opacity="0.55"/>
+    <stop offset="1" stop-color="#5b2bb8" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="bellGloss" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity="0.95"/>
+    <stop offset="1" stop-color="#fff" stop-opacity="0.25"/>
+  </linearGradient>
+  <linearGradient id="tent" gradientUnits="userSpaceOnUse" x1="0" y1="450" x2="0" y2="670">
+    <stop offset="0" stop-color="#cdbdff"/>
+    <stop offset="1" stop-color="#9f8bff"/>
+  </linearGradient>
+  <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="18" result="b"/>
+    <feFlood flood-color="#8fe6ff" flood-opacity="0.95"/>
+    <feComposite in2="b" operator="in" result="g"/>
+    <feMerge><feMergeNode in="g"/><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <radialGradient id="bubble" cx="0.35" cy="0.3" r="0.8">
+    <stop offset="0" stop-color="#fff" stop-opacity="0.9"/>
+    <stop offset="0.5" stop-color="#bfe8ff" stop-opacity="0.18"/>
+    <stop offset="1" stop-color="#bfe8ff" stop-opacity="0.35"/>
+  </radialGradient>
+
+  <!-- ===== SPEAKER + KNOBS ===== -->
+  <linearGradient id="slot" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0d0502"/>
+    <stop offset="1" stop-color="#34190b"/>
+  </linearGradient>
+  <linearGradient id="knobOuter" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff"/>
+    <stop offset="0.5" stop-color="#c9c9ce"/>
+    <stop offset="1" stop-color="#6e6e75"/>
+  </linearGradient>
+  <linearGradient id="knobDish" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#8b8b92"/>
+    <stop offset="1" stop-color="#f4f4f6"/>
+  </linearGradient>
+  <linearGradient id="knobCap" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f7f7f9"/>
+    <stop offset="1" stop-color="#b3b3ba"/>
+  </linearGradient>
+  <radialGradient id="knobSheen" cx="0.5" cy="0.15" r="0.7">
+    <stop offset="0" stop-color="#fff" stop-opacity="0.9"/>
+    <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </radialGradient>
+  <filter id="blur6" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="6"/></filter>
+  <filter id="blur14" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>
+
+  <g id="knob">
+    <ellipse cx="0" cy="14" rx="74" ry="70" fill="#000" opacity="0.65" filter="url(#blur6)"/>
+    <circle r="76" fill="#2a1408" opacity="0.8"/>
+    <circle r="74" fill="url(#knobOuter)"/>
+    <circle r="68" fill="none" stroke="#000" stroke-opacity="0.28" stroke-width="7" stroke-dasharray="1.6 3.4"/>
+    <circle r="62" fill="url(#knobDish)"/>
+    <circle r="62" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="2"/>
+    <circle r="55" fill="url(#knobCap)"/>
+    <circle r="55" fill="none" stroke="#fff" stroke-opacity="0.9" stroke-width="1.5" transform="translate(0 1)"/>
+    <ellipse cx="0" cy="-26" rx="40" ry="24" fill="url(#knobSheen)"/>
+    <rect x="-6" y="-48" width="12" height="32" rx="6" fill="#fff" opacity="0.8" transform="translate(0 2)"/>
+    <rect x="-6" y="-48" width="12" height="32" rx="6" fill="#2b2b30"/>
+  </g>
+  <clipPath id="iconClip"><rect width="1024" height="1024" rx="180" ry="180"/></clipPath>
+</defs>
+<g clip-path="url(#iconClip)">
+
+<!-- ================= WOOD BACKGROUND ================= -->
+<rect width="1024" height="1024" fill="url(#woodBase)"/>
+<rect width="1024" height="1024" filter="url(#woodGrain)"/>
+<rect width="1024" height="1024" filter="url(#woodLight)" opacity="0.38"/>
+<rect width="1024" height="1024" fill="url(#woodSheen)"/>
+<rect width="1024" height="1024" fill="url(#woodVig)"/>
+
+<!-- ================= TV BODY ================= -->
+<rect x="76" y="82" width="872" height="700" rx="130" fill="#000" opacity="0.7" filter="url(#blur14)"/>
+<rect x="76" y="64" width="872" height="700" rx="130" fill="url(#bezel)"/>
+<rect x="76" y="64" width="872" height="700" filter="url(#brushed)" clip-path="url(#bezelClip)" opacity="0.18"/>
+<rect x="77" y="65" width="870" height="698" rx="129" fill="none" stroke="url(#bezelEdge)" stroke-width="2.5"/>
+<rect x="76" y="64" width="872" height="700" rx="130" fill="none" stroke="#2a1608" stroke-opacity="0.55" stroke-width="2"/>
+
+<rect x="104" y="92" width="816" height="644" rx="104" fill="url(#innerRing)"/>
+<rect x="104" y="92" width="816" height="644" rx="104" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="1.5" transform="translate(0 1.5)"/>
+
+<!-- ================= SCREEN ================= -->
+<rect x="124" y="112" width="776" height="604" rx="88" fill="url(#screenBg)"/>
+<g clip-path="url(#screenClip)">
+  <!-- bubbles -->
+  <g>
+    <circle cx="230" cy="560" r="14" fill="url(#bubble)"/>
+    <circle cx="262" cy="500" r="8" fill="url(#bubble)"/>
+    <circle cx="800" cy="520" r="18" fill="url(#bubble)"/>
+    <circle cx="770" cy="610" r="9" fill="url(#bubble)"/>
+    <circle cx="205" cy="330" r="7" fill="url(#bubble)"/>
+    <circle cx="820" cy="300" r="10" fill="url(#bubble)"/>
+  </g>
+
+  <!-- jellyfish -->
+  <g filter="url(#glow)">
+    <g fill="none" stroke="url(#tent)" stroke-width="22" stroke-linecap="round">
+      <path d="M372 448 C390 520 388 580 345 658"/>
+      <path d="M440 456 C442 540 396 580 411 638"/>
+      <path d="M481 456 C487 520 522 558 480 618"/>
+      <path d="M552 456 C548 540 520 572 548 660"/>
+      <path d="M583 456 C590 540 632 580 619 638"/>
+      <path d="M655 448 C668 520 640 572 685 618"/>
+    </g>
+    <path id="bellShape" fill="url(#bell)"
+      d="M320 424 C320 258 410 164 512 164 C614 164 704 258 704 424
+         A 48 40 0 0 1 608 430 A 48 40 0 0 1 512 436 A 48 40 0 0 1 416 430 A 48 40 0 0 1 320 424 Z"/>
+  </g>
+  <!-- bell details (no glow) -->
+  <path fill="url(#bellInner)"
+      d="M320 424 C320 258 410 164 512 164 C614 164 704 258 704 424
+         A 48 40 0 0 1 608 430 A 48 40 0 0 1 512 436 A 48 40 0 0 1 416 430 A 48 40 0 0 1 320 424 Z"/>
+  <path fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="2"
+      d="M322 424 C322 262 410 168 512 168 C614 168 702 262 702 424"/>
+  <g fill="none" stroke="#6a37c9" stroke-opacity="0.28" stroke-width="6" stroke-linecap="round">
+    <path d="M416 436 C412 360 430 270 470 215"/>
+    <path d="M512 440 C512 360 512 270 512 205"/>
+    <path d="M608 430 C612 360 594 270 554 215"/>
+  </g>
+  <g clip-path="url(#bellClip)"><ellipse cx="490" cy="214" rx="132" ry="52" fill="url(#bellGloss)" transform="rotate(-6 490 214)"/></g>
+  <g fill="none" stroke="#fff" stroke-opacity="0.42" stroke-width="5" stroke-linecap="round" transform="translate(-5 4)">
+    <path d="M372 448 C390 520 388 580 345 658"/>
+    <path d="M440 456 C442 540 396 580 411 638"/>
+    <path d="M481 456 C487 520 522 558 480 618"/>
+    <path d="M552 456 C548 540 520 572 548 660"/>
+    <path d="M583 456 C590 540 632 580 619 638"/>
+    <path d="M655 448 C668 520 640 572 685 618"/>
+  </g>
+
+  <!-- CRT feel -->
+  <rect x="124" y="112" width="776" height="604" fill="url(#scan)"/>
+  <rect x="124" y="112" width="776" height="604" fill="url(#screenVig)"/>
+  <rect x="124" y="112" width="776" height="160" fill="url(#screenTopShade)" opacity="0.7"/>
+
+  <!-- glass glare -->
+  <path d="M124 470 C 330 380 640 290 900 244 L900 112 L124 112 Z" fill="url(#glare)"/>
+  <path d="M124 470 C 330 380 640 290 900 244" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="2"/>
+</g>
+<!-- screen inner rim shadow + highlight -->
+<rect x="124" y="112" width="776" height="604" rx="88" fill="none" stroke="#000" stroke-opacity="0.65" stroke-width="5"/>
+<rect x="125" y="114" width="774" height="602" rx="87" fill="none" stroke="#fff" stroke-opacity="0.25" stroke-width="1.5" transform="translate(0 2)"/>
+
+<!-- ================= SPEAKER GRILLE ================= -->
+<g>
+  <g fill="#ffd9a8" opacity="0.38">
+    <rect x="116" y="814.5" width="376" height="18" rx="9"/>
+    <rect x="116" y="852.5" width="376" height="18" rx="9"/>
+    <rect x="116" y="890.5" width="376" height="18" rx="9"/>
+    <rect x="116" y="928.5" width="376" height="18" rx="9"/>
+  </g>
+  <g fill="url(#slot)">
+    <rect x="116" y="812" width="376" height="18" rx="9"/>
+    <rect x="116" y="850" width="376" height="18" rx="9"/>
+    <rect x="116" y="888" width="376" height="18" rx="9"/>
+    <rect x="116" y="926" width="376" height="18" rx="9"/>
+  </g>
+  <g fill="none" stroke="#000" stroke-opacity="0.5" stroke-width="1.5">
+    <rect x="116" y="812" width="376" height="18" rx="9"/>
+    <rect x="116" y="850" width="376" height="18" rx="9"/>
+    <rect x="116" y="888" width="376" height="18" rx="9"/>
+    <rect x="116" y="926" width="376" height="18" rx="9"/>
+  </g>
+</g>
+
+<!-- ================= KNOBS ================= -->
+<use href="#knob" x="670" y="882"/>
+<g transform="translate(866 882) rotate(32)"><use href="#knob"/></g>
+  <rect x="1.5" y="1.5" width="1021" height="1021" rx="178.5" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="3"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="180" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="3"/>
+</g>
+</svg>

@@ -1,0 +1,9 @@
+Package: com.example.jellyold
+Name: Rabbit Ears
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Minimal Jellyfin client for the original iPad
+Maintainer: tranquilbigfoot
+Author: tranquilbigfoot
+Section: Multimedia
+Depends: firmware (>= 5.0)

@@ -1,0 +1,94 @@
+# Rabbit Ears
+
+A small native Jellyfin client for the original iPad (iPad 1, armv7, iOS 5.1.1, jailbroken).
+Objective-C with ARC, using only what iOS 5 has. Plain HTTP on your LAN: iOS 5 can't do modern HTTPS.
+Tested against Jellyfin 12.4.0.
+
+The app's program, folder and ID keep the project's first name, JellyOld.
+
+## Features
+
+**Browsing**
+- Home, laid out like Jellyfin's: My Media, Continue Watching, Next Up, Favorites and Recently Added.
+- Movies and TV as poster grids, sorted by name, date added, release date or rating, and filtered by genre,
+  year or unwatched. Choices last until the app is closed.
+- Movie pages with Play, Download, Watched, Favorite and Add to Playlist. Show pages list one season at a time.
+- Collections (under My Media), and search.
+- Touch and hold for more actions. Swipe an episode to mark it watched.
+
+**Video**
+- Resume, watched status, and the next episode after a ten-second "Up Next" countdown.
+- Choice of audio and subtitle tracks. Text subtitles are drawn by the app, with on/off and timing buttons;
+  picture subtitles are burned in by the server.
+
+**Music**
+- Albums, artists and playlists, with a Now Playing screen, shuffle, repeat and a choice of backgrounds.
+- Plays in the background, with lock-screen controls.
+- MP3, AAC and CD-quality ALAC play as they are; everything else is converted to MP3.
+
+**Playlists**
+- Under Music > Playlists, or Playlists in My Media. Add from the touch-and-hold menu; swipe to remove.
+
+**Downloads**
+- Videos and music can be saved for offline use. Watch positions are sent back when the server is reachable.
+
+**Settings**
+- Video quality and audio bitrate, preferred languages, subtitle size, autoplay, storage and account.
+
+## 1. Set up the build tools (on a Mac)
+
+1. Install [Theos](https://theos.dev/docs/installation).
+2. Put Apple's `iPhoneOS8.4.sdk` in `$THEOS/sdks`. Copy it from the Xcode 6.4 disk image
+   (`Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk`).
+   The 9.3 SDK from `theos/sdks` does not link for a 5.0 target.
+3. Recent Xcode has no classic linker, which armv7 on iOS 5 needs. Unpack the Command Line Tools for
+   Xcode 26.4.1 (`pkgutil --expand-full`), then copy `usr/bin/ld-classic` to `$THEOS/ld-classic/bin/`, and
+   `usr/lib/libtapi.dylib` and `usr/lib/libswiftDemangle.dylib` to `$THEOS/ld-classic/lib/`.
+
+## 2. Build
+
+    export THEOS=~/theos
+    make stage
+
+The app is built at `.theos/_/Applications/JellyOld.app`. Two warnings are expected: that the toolchain
+lacks `ld-classic`, and that `libroot.a` was built for a newer iOS.
+
+## 3. Install on the iPad
+
+The iPad needs OpenSSH. Change the default `alpine` password first. Current Macs also need
+`-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa` on `ssh` and `scp`.
+
+    ssh root@<ipad-ip> "rm -rf /Applications/JellyOld.app"
+    scp -O -r .theos/_/Applications/JellyOld.app root@<ipad-ip>:/Applications/
+    ssh root@<ipad-ip> "chmod -R 755 /Applications/JellyOld.app && su mobile -c uicache"
+
+Always remove the old copy first: iOS kills an app whose program was overwritten in place.
+If the icon doesn't appear, respring or reboot. Copying the app is simpler than `make package`, because
+old `dpkg` on iOS 5 may not read the .deb's compression.
+
+## 4. Sign in
+
+Enter the server as `address:8096`, then your Jellyfin username and password. The user needs permission to
+transcode video, and ffmpeg must work on the server.
+
+## The code
+
+| Files | What they do |
+|---|---|
+| `JFClient` | Requests to the server and stream addresses |
+| `ItemListViewController` | Home, grids, lists, movie, show and collection pages, video playback |
+| `JFPlayer`, `NowPlayingViewController` | Music |
+| `JFDownloads`, `JFLocalServer` | Downloads, served to the player from the iPad itself |
+| `JFPrefs`, `JFSettingsViewController` | Settings, including the video quality levels |
+| `design` | SVG sources for the app icon; the PNG sizes are in `Resources` |
+
+## Known limits
+
+- Live TV isn't supported.
+- Search covers movie, show, collection and album titles (and artists and playlists on their Music tabs),
+  not episodes or songs.
+- Playlists can't be renamed, reordered or deleted. After an episode in a video playlist, autoplay
+  continues with the show, not the playlist.
+- Music playback isn't reported to the server, so play counts don't change.
+- Videos with several versions play the default one.
+- The sign-in token is stored in the app's preferences: fine at home, not on a shared device.
