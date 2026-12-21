@@ -19,6 +19,7 @@ The app's program, folder and ID keep the project's first name, JellyOld.
 <tr>
 <td align="center"><img src="docs/screenshots/show.png" width="260" alt="A show’s page"><br>A show’s page</td>
 <td align="center"><img src="docs/screenshots/settings.png" width="260" alt="Settings"><br>Settings</td>
+<td align="center"><img src="docs/screenshots/quickconnect.png" width="260" alt="Signing in with Quick Connect"><br>Quick Connect</td>
 </tr>
 </table>
 
@@ -84,7 +85,8 @@ old `dpkg` on iOS 5 may not read the .deb's compression.
 
 ## 4. Sign in
 
-Enter the server as `address:8096`, then your Jellyfin username and password. The user needs permission to
+Enter the server as `address:8096`, then your Jellyfin username and password, or tap **Use Quick Connect**
+and type the code it shows into Jellyfin on a device where you are already signed in. The user needs permission to
 transcode video, and ffmpeg must work on the server.
 
 ## The code

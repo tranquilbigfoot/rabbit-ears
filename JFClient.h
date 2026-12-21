@@ -18,6 +18,11 @@ typedef void (^JFCompletion)(id result, NSError *error);
 - (BOOL)isLoggedIn;
 - (void)logout;
 
+// Quick Connect: start returns Code and Secret; check reports whether the code has been approved.
+- (void)startQuickConnectWithServer:(NSString *)server completion:(JFCompletion)done;
+- (void)checkQuickConnect:(NSString *)secret completion:(JFCompletion)done;
+- (void)loginWithQuickConnect:(NSString *)secret completion:(JFCompletion)done;
+
 - (void)loginWithServer:(NSString *)server
                    user:(NSString *)user
                password:(NSString *)password

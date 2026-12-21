@@ -24,7 +24,7 @@ static UIColor *JFGray(CGFloat white, CGFloat alpha) {
 }
 
 // A walnut panel, darker towards the bottom.
-static UIImage *JFWood(void) {
+UIImage *JFWood(void) {
     CGRect all = CGRectMake(0, 0, 1024, 1024);
     UIGraphicsBeginImageContextWithOptions(all.size, YES, 1);
     JFGradient(all, [UIColor colorWithRed:0.40 green:0.23 blue:0.12 alpha:1],

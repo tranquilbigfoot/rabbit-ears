@@ -154,23 +154,56 @@ static UIImage *JFUnpacked(UIImage *image) {
             done(nil, error);
             return;
         }
-        NSString *tok = [result objectForKey:@"AccessToken"];
-        NSString *uid = [[result objectForKey:@"User"] objectForKey:@"Id"];
-        if (![tok length] || ![uid length]) {
-            done(nil, [self errorWithMessage:@"Unexpected response from the server." code:-3]);
+        [self finishSignIn:result username:user completion:done];
+    }];
+}
+
+// Keeps the token and who it belongs to.
+- (void)finishSignIn:(id)result username:(NSString *)user completion:(JFCompletion)done {
+    NSString *tok = [result objectForKey:@"AccessToken"];
+    NSString *uid = [[result objectForKey:@"User"] objectForKey:@"Id"];
+    if (![tok length] || ![uid length]) {
+        done(nil, [self errorWithMessage:@"Unexpected response from the server." code:-3]);
+        return;
+    }
+    self.token = tok;
+    self.userId = uid;
+
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setObject:self.baseURL forKey:kServerKey];
+    [d setObject:tok forKey:kTokenKey];
+    [d setObject:uid forKey:kUserKey];
+    [d setObject:user forKey:@"jf_username"];
+    [d synchronize];
+
+    done(result, nil);
+}
+
+- (void)startQuickConnectWithServer:(NSString *)server completion:(JFCompletion)done {
+    self.baseURL = [JFClient normalizeServer:server];
+    self.token = nil;
+    self.userId = nil;
+    [self requestPath:@"/QuickConnect/Initiate" method:@"POST" body:nil completion:done];
+}
+
+- (void)checkQuickConnect:(NSString *)secret completion:(JFCompletion)done {
+    [self requestPath:[@"/QuickConnect/Connect?secret=" stringByAppendingString:[self escape:secret]]
+               method:@"GET" body:nil completion:^(id result, NSError *error) {
+        done(error ? nil : [result objectForKey:@"Authenticated"], error);
+    }];
+}
+
+- (void)loginWithQuickConnect:(NSString *)secret completion:(JFCompletion)done {
+    NSData *body = [NSJSONSerialization dataWithJSONObject:[NSDictionary dictionaryWithObject:secret forKey:@"Secret"]
+                                                   options:0 error:NULL];
+    [self requestPath:@"/Users/AuthenticateWithQuickConnect" method:@"POST" body:body
+           completion:^(id result, NSError *error) {
+        if (error) {
+            done(nil, error);
             return;
         }
-        self.token = tok;
-        self.userId = uid;
-
-        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-        [d setObject:self.baseURL forKey:kServerKey];
-        [d setObject:tok forKey:kTokenKey];
-        [d setObject:uid forKey:kUserKey];
-        [d setObject:user forKey:@"jf_username"];
-        [d synchronize];
-
-        done(result, nil);
+        NSString *name = [[result objectForKey:@"User"] objectForKey:@"Name"];
+        [self finishSignIn:result username:(name ? name : @"") completion:done];
     }];
 }
 
