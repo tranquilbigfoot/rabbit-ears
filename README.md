@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="160" alt="Rabbit Ears icon: a jellyfish on a wooden television"></p>
+
 # Rabbit Ears
 
 A small native Jellyfin client for the original iPad (iPad 1, armv7, iOS 5.1.1, jailbroken).
@@ -5,6 +7,20 @@ Objective-C with ARC, using only what iOS 5 has. Plain HTTP on your LAN: iOS 5 c
 Tested against Jellyfin 12.4.0.
 
 The app's program, folder and ID keep the project's first name, JellyOld.
+
+## Screenshots
+
+<table>
+<tr>
+<td align="center"><img src="docs/screenshots/home.png" width="260" alt="Home"><br>Home</td>
+<td align="center"><img src="docs/screenshots/movies.png" width="260" alt="Movies"><br>Movies</td>
+<td align="center"><img src="docs/screenshots/tv.png" width="260" alt="TV shows"><br>TV shows</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/show.png" width="260" alt="A show’s page"><br>A show’s page</td>
+<td align="center"><img src="docs/screenshots/settings.png" width="260" alt="Settings"><br>Settings</td>
+</tr>
+</table>
 
 ## Features
 
@@ -81,6 +97,7 @@ transcode video, and ffmpeg must work on the server.
 | `JFDownloads`, `JFLocalServer` | Downloads, served to the player from the iPad itself |
 | `JFPrefs`, `JFSettingsViewController` | Settings, including the video quality levels |
 | `design` | SVG sources for the app icon; the PNG sizes are in `Resources` |
+| `docs` | The pictures in this page |
 
 ## Known limits
 
