@@ -93,6 +93,14 @@ typedef void (^JFCompletion)(id result, NSError *error);
 // The item's media source, listing its tracks and the server's default choice.
 - (void)fetchMediaSourceForItemId:(NSString *)itemId completion:(JFCompletion)done;
 
+// Live TV: the channels, each with the programme on now, and the stream details for one channel.
+- (void)fetchLiveChannelsWithCompletion:(JFCompletion)done;
+// The next twelve hours: each channel followed by its programmes (each carries its channel as "JFChannel").
+// Tells the server to stop converting a stream now, rather than when it notices nobody is watching.
+- (void)stopEncodingForPlaySession:(NSString *)playSessionId completion:(JFCompletion)done;
+- (void)fetchLiveGuideWithCompletion:(JFCompletion)done;
+- (void)fetchLiveSourceForChannel:(NSString *)channelId completion:(JFCompletion)done;
+
 typedef enum { JFPlaybackStarted, JFPlaybackProgress, JFPlaybackStopped } JFPlaybackEvent;
 
 // Tells the server where playback is. It saves the resume position and, near the end, marks the item watched.

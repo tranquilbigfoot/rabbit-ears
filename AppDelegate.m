@@ -1,6 +1,7 @@
 #import "AppDelegate.h"
 #import "JFClient.h"
 #import "LoginViewController.h"
+#import "IntroViewController.h"
 #import "ItemListViewController.h"
 #import "JFDownloads.h"
 
@@ -13,6 +14,8 @@
     UIViewController *root;
     if ([[JFClient shared] isLoggedIn]) {
         root = [[ItemListViewController alloc] initForLibrary];
+    } else if ([IntroViewController needed]) {
+        root = [[IntroViewController alloc] init];  // the very first time
     } else {
         root = [[LoginViewController alloc] init];
     }

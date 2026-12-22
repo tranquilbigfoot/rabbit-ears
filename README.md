@@ -18,6 +18,10 @@ The app's program, folder and ID keep the project's first name, JellyOld.
 </tr>
 <tr>
 <td align="center"><img src="docs/screenshots/show.png" width="260" alt="A show’s page"><br>A show’s page</td>
+<td align="center"><img src="docs/screenshots/livetv.png" width="260" alt="Live TV channels"><br>Live TV</td>
+<td align="center"><img src="docs/screenshots/guide.png" width="260" alt="The Live TV guide"><br>The guide</td>
+</tr>
+<tr>
 <td align="center"><img src="docs/screenshots/settings.png" width="260" alt="Settings"><br>Settings</td>
 <td align="center"><img src="docs/screenshots/quickconnect.png" width="260" alt="Signing in with Quick Connect"><br>Quick Connect</td>
 </tr>
@@ -30,7 +34,9 @@ The app's program, folder and ID keep the project's first name, JellyOld.
 - Movies and TV as poster grids, sorted by name, date added, release date or rating, and filtered by genre,
   year or unwatched. Choices last until the app is closed.
 - Movie pages with Play, Download, Watched, Favorite and Add to Playlist. Show pages list one season at a time.
-- Collections (under My Media), and search.
+- Collections (under My Media).
+- Search finds movies, shows, collections and episodes. On Music it finds albums and songs; artists and
+  playlists have their own tabs.
 - Touch and hold for more actions. Swipe an episode to mark it watched.
 
 **Video**
@@ -42,6 +48,12 @@ The app's program, folder and ID keep the project's first name, JellyOld.
 - Albums, artists and playlists, with a Now Playing screen, shuffle, repeat and a choice of backgrounds.
 - Plays in the background, with lock-screen controls.
 - MP3, AAC and CD-quality ALAC play as they are; everything else is converted to MP3.
+
+**Live TV**
+- A Live TV tab appears when the server has Live TV set up, and the same list is under My Media.
+- Channels show what is on now, with a picture of it, or the channel's own logo if the server has one.
+- A guide with channels down the side and the time along the top, scrolling both ways, and an Upcoming list.
+- Tap a channel, or a programme that is on now, to watch.
 
 **Playlists**
 - Under Music > Playlists, or Playlists in My Media. Add from the touch-and-hold menu; swipe to remove.
@@ -103,9 +115,10 @@ iOS 5 may not read the .deb's compression.
 
 ## Sign in
 
-Enter the server as `address:8096`, then your Jellyfin username and password, or tap **Use Quick Connect**
-and type the code it shows into Jellyfin on a device where you are already signed in. The user needs permission to
-transcode video, and ffmpeg must work on the server.
+The first time the app opens it shows a short introduction. Enter the server as `address:8096`, then your
+Jellyfin username and password, or tap **Use Quick Connect** and type the code it shows into Jellyfin on a
+device where you are already signed in. The user needs permission to transcode video, and ffmpeg must work
+on the server.
 
 ## The code
 
@@ -121,9 +134,11 @@ transcode video, and ffmpeg must work on the server.
 
 ## Known limits
 
-- Live TV isn't supported.
-- Search covers movie, show, collection and album titles (and artists and playlists on their Music tabs),
-  not episodes or songs.
+- Live TV has no recording or reminders, and the guide covers the next twelve hours. A channel takes about
+  twenty seconds to start and plays about twelve seconds behind live, because the iPad 1 can only keep up
+  with a live stream if the server gets a head start. You can't pause or rewind it. Channels have no logo
+  unless the server supplies one.
+- Search shows at most 100 results.
 - Playlists can't be renamed, reordered or deleted. After an episode in a video playlist, autoplay
   continues with the show, not the playlist.
 - Music playback isn't reported to the server, so play counts don't change.

@@ -71,7 +71,7 @@ static UIImage *JFUnpacked(UIImage *image) {
 
 - (NSString *)authHeader {
     NSMutableString *h = [NSMutableString stringWithFormat:
-        @"MediaBrowser Client=\"Rabbit Ears\", Device=\"iPad\", DeviceId=\"%@\", Version=\"0.1.0\"", kDeviceId];
+        @"MediaBrowser Client=\"Rabbit Ears\", Device=\"iPad\", DeviceId=\"%@\", Version=\"0.3.0\"", kDeviceId];
     if ([self.token length]) {
         [h appendFormat:@", Token=\"%@\"", self.token];
     }
@@ -242,10 +242,21 @@ static UIImage *JFUnpacked(UIImage *image) {
     NSString *escaped = [self escape:term];
     NSString *path = [NSString stringWithFormat:
         @"/Users/%@/Items?Recursive=true&IncludeItemTypes=%@&searchTerm=%@"
-        @"&Limit=100&Fields=ProductionYear&ImageTypeLimit=1&EnableTotalRecordCount=false",
+        @"&Limit=100&Fields=ProductionYear,MediaSources&ImageTypeLimit=1&EnableTotalRecordCount=false",
         self.userId, types, escaped];
     [self requestPath:path method:@"GET" body:nil completion:^(id result, NSError *error) {
-        done(error ? nil : [result objectForKey:@"Items"], error);
+        if (error) {
+            done(nil, error);
+            return;
+        }
+        // Whole titles first (movies, shows, albums), then the episodes and songs inside them.
+        NSMutableArray *whole = [NSMutableArray array], *parts = [NSMutableArray array];
+        for (NSDictionary *it in [result objectForKey:@"Items"]) {
+            NSString *type = [it objectForKey:@"Type"];
+            [([type isEqualToString:@"Episode"] || [type isEqualToString:@"Audio"] ? parts : whole) addObject:it];
+        }
+        [whole addObjectsFromArray:parts];
+        done(whole, nil);
     }];
 }
 
@@ -497,6 +508,76 @@ static UIImage *JFUnpacked(UIImage *image) {
     }];
 }
 
+- (void)fetchLiveChannelsWithCompletion:(JFCompletion)done {
+    [self fetchItemsAtPath:[NSString stringWithFormat:
+        @"/LiveTv/Channels?userId=%@&AddCurrentProgram=true&EnableTotalRecordCount=false", self.userId]
+                completion:done];
+}
+
+- (void)stopEncodingForPlaySession:(NSString *)playSessionId completion:(JFCompletion)done {
+    NSString *path = [NSString stringWithFormat:@"/Videos/ActiveEncodings?deviceId=%@&playSessionId=%@",
+                      kDeviceId, [self escape:playSessionId]];
+    [self requestPath:path method:@"DELETE" body:nil completion:done];
+}
+
+- (void)fetchLiveGuideWithCompletion:(JFCompletion)done {
+    [self fetchLiveChannelsWithCompletion:^(id channels, NSError *error) {
+        if (error) {
+            done(nil, error);
+            return;
+        }
+        NSDateFormatter *f = [[NSDateFormatter alloc] init];
+        f.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+        f.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+        f.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss.000'Z'";
+        NSString *until = [f stringFromDate:[NSDate dateWithTimeIntervalSinceNow:12 * 3600]];
+        NSString *path = [NSString stringWithFormat:
+            @"/LiveTv/Programs?userId=%@&HasAired=false&MaxStartDate=%@&SortBy=StartDate"
+            @"&Fields=Overview&ImageTypeLimit=1&EnableTotalRecordCount=false&Limit=600", self.userId, until];
+        [self fetchItemsAtPath:path completion:^(id programs, NSError *error2) {
+            if (error2) {
+                done(nil, error2);
+                return;
+            }
+            NSMutableDictionary *byChannel = [NSMutableDictionary dictionary];
+            for (NSDictionary *program in programs) {
+                NSString *cid = [program objectForKey:@"ChannelId"];
+                if (!cid) continue;
+                NSMutableArray *list = [byChannel objectForKey:cid];
+                if (!list) {
+                    list = [NSMutableArray array];
+                    [byChannel setObject:list forKey:cid];
+                }
+                [list addObject:program];
+            }
+            NSMutableArray *rows = [NSMutableArray array];
+            for (NSDictionary *channel in channels) {
+                NSMutableDictionary *head = [channel mutableCopy];
+                [head setObject:[NSNumber numberWithBool:YES] forKey:@"JFGuideHeader"];
+                [rows addObject:head];
+                for (NSDictionary *program in [byChannel objectForKey:[channel objectForKey:@"Id"]]) {
+                    NSMutableDictionary *row = [program mutableCopy];
+                    [row setObject:channel forKey:@"JFChannel"];
+                    [rows addObject:row];
+                }
+            }
+            done(rows, nil);
+        }];
+    }];
+}
+
+- (void)fetchLiveSourceForChannel:(NSString *)channelId completion:(JFCompletion)done {
+    NSString *path = [NSString stringWithFormat:
+        @"/Items/%@/PlaybackInfo?userId=%@&AutoOpenLiveStream=true", channelId, self.userId];
+    NSData *body = [NSJSONSerialization dataWithJSONObject:
+        [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithBool:YES], @"AutoOpenLiveStream",
+                                                   self.userId, @"UserId", nil] options:0 error:NULL];
+    [self requestPath:path method:@"POST" body:body completion:^(id result, NSError *error) {
+        NSArray *sources = error ? nil : [result objectForKey:@"MediaSources"];
+        done([sources count] ? [sources objectAtIndex:0] : nil, error);
+    }];
+}
+
 - (NSURL *)streamURLForItem:(NSDictionary *)item playSessionId:(NSString *)playSessionId {
     NSString *itemId = [item objectForKey:@"Id"];
     // A download carries the quality it was started with, so resuming can't mix two.
@@ -509,12 +590,17 @@ static UIImage *JFUnpacked(UIImage *image) {
         @"%@/Videos/%@/master.m3u8?MediaSourceId=%@&DeviceId=%@&ApiKey=%@"
         @"&VideoCodec=h264&AudioCodec=aac&MaxWidth=%d&MaxHeight=%d"
         @"&VideoBitrate=%d&AudioBitrate=%d&TranscodingMaxAudioChannels=2"
-        @"&SegmentContainer=ts&MinSegments=2&BreakOnNonKeyFrames=true"
+        @"&SegmentContainer=ts&MinSegments=%d&BreakOnNonKeyFrames=true"
         @"&h264-profile=main&h264-level=31&PlaySessionId=%@",
-        self.baseURL, itemId, itemId, kDeviceId, self.token,
-        quality.width, quality.height, quality.videoBitrate, audioRate, playSessionId];
+        self.baseURL, itemId, ([item objectForKey:@"JFLiveSource"] ? [item objectForKey:@"JFLiveSource"] : itemId),
+        kDeviceId, self.token, quality.width, quality.height, quality.videoBitrate, audioRate,
+        // A live channel is made no faster than it is watched, so let the server get a cushion ahead
+        // before the player starts, or the iPad 1 runs dry and gives up after a few seconds.
+        [item objectForKey:@"JFLiveSource"] ? 4 : 2, playSessionId];
     NSString *chosen = [item objectForKey:@"JFStreamParams"];
     if (chosen) s = [s stringByAppendingString:chosen];
+    id live = [item objectForKey:@"JFLiveStream"];  // a channel that had to be opened first
+    if ([live isKindOfClass:[NSString class]]) s = [s stringByAppendingFormat:@"&LiveStreamId=%@", live];
     return [NSURL URLWithString:s];
 }
 

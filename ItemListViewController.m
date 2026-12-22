@@ -2,6 +2,8 @@
 #import "JFClient.h"
 #import "JFPrefs.h"
 #import "JFUpNext.h"
+#import "JFGuideView.h"
+#import "JFLiveProxy.h"
 #import "JFDetailView.h"
 #import "JFBrowseBar.h"
 #import "JFPlaylistPicker.h"
@@ -38,8 +40,13 @@ static NSString *JFTypesInView(NSDictionary *view) {
     if ([kind isEqual:@"musicvideos"]) return @"MusicVideo";
     if ([kind isEqual:@"playlists"]) return @"Playlist";
     if ([kind isEqual:@"boxsets"]) return @"BoxSet";
+    if ([kind isEqual:@"livetv"]) return @"TvChannel";
     return nil;
 }
+
+// The top tabs. Live TV sits before Downloads, and only when the server has it.
+enum { JFTabHome, JFTabMovies, JFTabTV, JFTabMusic, JFTabDownloads, JFTabLive };
+static NSString *const kHasLiveKey = @"jf_has_live";
 
 static NSDictionary *JFSection(NSString *title, NSArray *items, JFShape shape) {
     return [NSDictionary dictionaryWithObjectsAndKeys:title, @"title", items, @"items",
@@ -51,9 +58,13 @@ static NSDictionary *JFSection(NSString *title, NSArray *items, JFShape shape) {
     NSDictionary *_view;             // the library being browsed, if any
     NSDictionary *_artist;
     UILongPressGestureRecognizer *_rowPress;
+    BOOL _hasLive;                   // the server has Live TV, so the tabs include it
     BOOL _preparing;                 // looking up a video's tracks
     JFShape _gridShape;              // posters, or square covers for music
     UISegmentedControl *_musicSwitch; // Albums / Artists, above the Music tab
+    UIView *_liveHeader;             // Live TV: the Channels / Guide switch
+    UISegmentedControl *_liveSwitch;
+    JFGuideView *_guideView;         // Live TV: the timeline guide
     UIView *_musicHeader;
     NSArray *_sections;              // home page rows: dictionaries of title, items, wide
     BOOL _isLibrary;
@@ -191,8 +202,9 @@ static NSDictionary *JFSection(NSString *title, NSArray *items, JFShape shape) {
     [self.view addSubview:_spinner];
 
     if (_isLibrary) {
+        _hasLive = [[NSUserDefaults standardUserDefaults] boolForKey:kHasLiveKey];  // as last time, until we hear
         _filter = [[UISegmentedControl alloc] initWithItems:
-                   [NSArray arrayWithObjects:@"Home", @"Movies", @"TV", @"Music", @"Downloads", nil]];
+                   [self tabTitles]];
         _filter.segmentedControlStyle = UISegmentedControlStyleBar;
         _filter.selectedSegmentIndex = 0;
         [_filter addTarget:self action:@selector(filterChanged) forControlEvents:UIControlEventValueChanged];
@@ -246,7 +258,7 @@ static NSDictionary *JFSection(NSString *title, NSArray *items, JFShape shape) {
 #pragma mark - Downloads
 
 - (BOOL)isDownloads {
-    return _isLibrary && _filter.selectedSegmentIndex == 4;
+    return _isLibrary && [self tab] == JFTabDownloads;
 }
 
 - (void)downloadsChanged {
@@ -288,6 +300,7 @@ static NSString *JFSize(unsigned long long bytes) {
 
 - (void)showActionsFor:(NSDictionary *)it fromView:(UIView *)view {
     NSString *type = [it objectForKey:@"Type"];
+    if ([type isEqualToString:@"TvChannel"] || [type isEqualToString:@"Program"]) return;
     NSMutableArray *titles = [NSMutableArray array];
     if ([type isEqualToString:@"MusicAlbum"]) {
         [titles addObject:@"Download Album"];
@@ -460,6 +473,39 @@ static NSString *JFSize(unsigned long long bytes) {
 
 #pragma mark - Loading
 
+// Which tab is chosen, whatever its place in the bar.
+- (NSInteger)tab {
+    NSInteger i = _filter.selectedSegmentIndex;
+    if (!_hasLive || i < 4) return i;
+    return i == 4 ? JFTabLive : JFTabDownloads;
+}
+
+- (void)setTab:(NSInteger)tab {
+    NSInteger i = tab;
+    if (_hasLive && tab == JFTabLive) i = 4;
+    else if (_hasLive && tab == JFTabDownloads) i = 5;
+    _filter.selectedSegmentIndex = i;
+}
+
+- (NSArray *)tabTitles {
+    NSMutableArray *titles = [NSMutableArray arrayWithObjects:@"Home", @"Movies", @"TV", @"Music", nil];
+    if (_hasLive) [titles addObject:@"Live TV"];
+    [titles addObject:@"Downloads"];
+    return titles;
+}
+
+// Called when the server's libraries are known: shows or hides the Live TV tab.
+- (void)setLiveAvailable:(BOOL)available {
+    [[NSUserDefaults standardUserDefaults] setBool:available forKey:kHasLiveKey];
+    if (available == _hasLive || !_filter) return;
+    NSInteger chosen = [self tab];
+    if (chosen == JFTabLive) chosen = JFTabHome;  // it has just gone
+    _hasLive = available;
+    if (available) [_filter insertSegmentWithTitle:@"Live TV" atIndex:4 animated:NO];
+    else [_filter removeSegmentAtIndex:4 animated:NO];
+    [self setTab:chosen];
+}
+
 - (void)filterChanged {
     // Picking a tab leaves the search.
     _searchBar.text = @"";
@@ -469,7 +515,7 @@ static NSString *JFSize(unsigned long long bytes) {
 }
 
 - (NSString *)currentTypes {
-    switch (_filter.selectedSegmentIndex) {
+    switch ([self tab]) {
         case 1:  return @"Movie";
         case 2:  return @"Series";
         case 3:  return @"MusicAlbum";
@@ -480,16 +526,59 @@ static NSString *JFSize(unsigned long long bytes) {
 // The library's first tab is the home page, Movies and TV are poster grids and the rest are lists.
 // Searching from the home page shows its results as a grid.
 - (JFMode)modeForSelection {
+    if ([self isLiveTV]) return JFModeList;
     if (_view || _artist || _collection) return JFModeGrid;
-    if (!_isLibrary || _filter.selectedSegmentIndex == 4) return JFModeList;
-    if (_filter.selectedSegmentIndex == 0 && ![_searchBar.text length]) return JFModeHome;
+    if (!_isLibrary || [self tab] == JFTabDownloads) return JFModeList;
+    if ([self tab] == JFTabHome && ![_searchBar.text length]) return JFModeHome;
     return JFModeGrid;
+}
+
+- (BOOL)isLiveGrid {
+    return [self isLiveTV] && _liveSwitch.selectedSegmentIndex == 1;
+}
+
+// The timeline sits over the table, which stays still while it is showing.
+- (void)updateGuideView {
+    BOOL grid = [self isLiveGrid];
+    self.tableView.scrollEnabled = !grid;
+    if (grid) self.tableView.contentOffset = CGPointZero;
+    _guideView.hidden = YES;  // shown again once the guide has loaded
+    if (!grid || _guideView) return;
+    CGSize size = self.tableView.bounds.size;
+    _guideView = [[JFGuideView alloc] initWithFrame:CGRectMake(0, 46, size.width, size.height - 46)];
+    _guideView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _guideView.hidden = YES;
+    ItemListViewController *__weak weakSelf = self;
+    _guideView.watch = ^(NSDictionary *channel) { [weakSelf playChannel:channel]; };
+    _guideView.showProgram = ^(NSDictionary *program) { [weakSelf showProgramDetails:program]; };
+    _guideView.loadArt = ^(NSString *programId, void (^done)(UIImage *)) {
+        ItemListViewController *me = weakSelf;
+        NSString *key = [@"prog:" stringByAppendingString:programId];
+        if (!me) return;
+        UIImage *known = [me->_posters objectForKey:key];
+        if (known) {
+            done(known);
+            return;
+        }
+        [[JFClient shared] loadImageOfType:@"Primary" itemId:programId maxWidth:320 maxHeight:180
+                                completion:^(UIImage *image) {
+            ItemListViewController *strong = weakSelf;
+            if (image && strong) [strong->_posters setObject:image forKey:key];
+            done(image);
+        }];
+    };
+    [self.tableView addSubview:_guideView];
+}
+
+- (BOOL)isLiveTV {
+    if (_isLibrary) return [self tab] == JFTabLive;
+    return _view && [JFTypesInView(_view) isEqualToString:@"TvChannel"];
 }
 
 - (BOOL)isShowingMusic {
     if (_artist) return YES;
     if (_view) return [JFTypesInView(_view) isEqualToString:@"MusicAlbum"];
-    return _isLibrary && _filter.selectedSegmentIndex == 3;
+    return _isLibrary && [self tab] == JFTabMusic;
 }
 
 - (NSUInteger)columns {
@@ -502,10 +591,10 @@ static NSString *JFSize(unsigned long long bytes) {
     if (_view) {
         NSString *types = JFTypesInView(_view);
         BOOL plain = [types isEqualToString:@"MusicAlbum"] || [types isEqualToString:@"Playlist"]
-            || [types isEqualToString:@"BoxSet"];
+            || [types isEqualToString:@"BoxSet"] || [types isEqualToString:@"TvChannel"];
         return plain ? nil : types;
     }
-    if (_isLibrary && (_filter.selectedSegmentIndex == 1 || _filter.selectedSegmentIndex == 2)) {
+    if (_isLibrary && ([self tab] == JFTabMovies || [self tab] == JFTabTV)) {
         return [self currentTypes];
     }
     return nil;
@@ -523,6 +612,23 @@ static NSString *JFSize(unsigned long long bytes) {
 // Under the search bar: the Albums / Artists switch on Music, sorting and filtering on Movies and TV.
 // A single library has no search bar, only the latter.
 - (void)updateHeader {
+    if ([self isLiveTV]) {
+        if (!_liveHeader) {
+            _liveSwitch = [[UISegmentedControl alloc] initWithItems:
+                           [NSArray arrayWithObjects:@"Channels", @"Guide", @"Upcoming", nil]];
+            _liveSwitch.segmentedControlStyle = UISegmentedControlStyleBar;
+            _liveSwitch.tintColor = [UIColor colorWithWhite:0.25 alpha:1];
+            _liveSwitch.selectedSegmentIndex = 0;
+            [_liveSwitch addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
+            _liveHeader = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 46)];
+            _liveHeader.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            _liveSwitch.frame = CGRectMake(floorf(_liveHeader.bounds.size.width / 2) - 190, 8, 380, 30);
+            _liveSwitch.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+            [_liveHeader addSubview:_liveSwitch];
+        }
+        if (self.tableView.tableHeaderView != _liveHeader) self.tableView.tableHeaderView = _liveHeader;
+        return;
+    }
     if ([self isDownloads]) {  // nothing to search
         self.tableView.tableHeaderView = nil;
         return;
@@ -569,18 +675,19 @@ static NSString *JFSize(unsigned long long bytes) {
 
 - (void)applyStyle {
     _mode = [self modeForSelection];
+    [self updateGuideView];
     _rowPress.enabled = (_mode == JFModeList);  // posters have their own
     BOOL playlists = _view && [JFTypesInView(_view) isEqualToString:@"Playlist"];
     _gridShape = [self isShowingMusic] || playlists ? JFShapeSquare : JFShapePoster;
     if (_isLibrary || _view) [self updateHeader];
-    BOOL dark = _mode != JFModeList || _movie || _series;
+    BOOL dark = _mode != JFModeList || _movie || _series || [self isLiveTV];
     self.tableView.backgroundColor = dark ? [UIColor colorWithWhite:0.063 alpha:1] : [UIColor whiteColor];
     // Episodes are dark like the header above them, but still ruled.
-    self.tableView.separatorStyle = dark && !_series ? UITableViewCellSeparatorStyleNone
-                                                     : UITableViewCellSeparatorStyleSingleLine;
-    if (_series) self.tableView.separatorColor = [UIColor colorWithWhite:0.18 alpha:1];
+    self.tableView.separatorStyle = dark && !_series && ![self isLiveTV] ? UITableViewCellSeparatorStyleNone
+                                                                        : UITableViewCellSeparatorStyleSingleLine;
+    if (_series || [self isLiveTV]) self.tableView.separatorColor = [UIColor colorWithWhite:0.18 alpha:1];
     self.tableView.rowHeight = _mode == JFModeGrid
-        ? [JFPosterCell rowHeightForPictureSize:JFShapeSize(_gridShape)] : (_series ? 110 : 96);
+        ? [JFPosterCell rowHeightForPictureSize:JFShapeSize(_gridShape)] : (_series ? 110 : ([self isLiveTV] ? 68 : 96));
     self.tableView.indicatorStyle = dark ? UIScrollViewIndicatorStyleWhite : UIScrollViewIndicatorStyleDefault;
     _searchBar.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault;
     _spinner.activityIndicatorViewStyle = dark ? UIActivityIndicatorViewStyleWhite
@@ -626,6 +733,10 @@ static NSString *JFSize(unsigned long long bytes) {
             return;
         }
         _items = result;
+        if ([self isLiveGrid]) {
+            [_guideView showRows:_items];
+            _guideView.hidden = NO;
+        }
         if (_series) {
             _seasons = [self seasonsIn:_items];
             if (!_seasonChosen) [self chooseCurrentSeason];
@@ -654,7 +765,10 @@ static NSString *JFSize(unsigned long long bytes) {
         if (_movie) return;
     }
 
-    if (_collection) {
+    if ([self isLiveTV]) {
+        if (_liveSwitch.selectedSegmentIndex >= 1) [[JFClient shared] fetchLiveGuideWithCompletion:done];
+        else [[JFClient shared] fetchLiveChannelsWithCompletion:done];
+    } else if (_collection) {
         [[JFClient shared] fetchItemsInCollection:[_collection objectForKey:@"Id"] completion:done];
     } else if (_playlist) {
         [[JFClient shared] fetchPlaylistItems:[_playlist objectForKey:@"Id"] completion:done];
@@ -677,8 +791,8 @@ static NSString *JFSize(unsigned long long bytes) {
     } else if (_isLibrary && [self isShowingMusic] && _musicSwitch.selectedSegmentIndex == 1) {
         [[JFClient shared] fetchArtistsMatching:_searchBar.text completion:done];
     } else if ([_searchBar.text length]) {
-        // On the Music tab search albums; elsewhere, movies and series.
-        NSString *types = _filter.selectedSegmentIndex == 3 ? @"MusicAlbum" : @"Movie,Series,BoxSet";
+        // On the Music tab search albums and songs; elsewhere, movies, shows, collections and episodes.
+        NSString *types = [self tab] == JFTabMusic ? @"MusicAlbum,Audio" : @"Movie,Series,BoxSet,Episode";
         [[JFClient shared] searchFor:_searchBar.text types:types completion:done];
     } else if ([self browsableTypes]) {
         [[JFClient shared] fetchItemsOfTypes:[self browsableTypes] inView:[_view objectForKey:@"Id"]
@@ -731,7 +845,7 @@ static NSString *JFSize(unsigned long long bytes) {
         if (error) {
             [_spinner stopAnimating];
             if ([[[JFDownloads shared] items] count]) {  // offline: show what can still be played
-                _filter.selectedSegmentIndex = 4;
+                [self setTab:JFTabDownloads];
                 [self reload];
             } else {
                 [self showError:[error localizedDescription]];
@@ -739,9 +853,12 @@ static NSString *JFSize(unsigned long long bytes) {
             return;
         }
         NSMutableArray *views = [NSMutableArray array];
+        BOOL live = NO;
         for (NSDictionary *view in result) {
             if (JFTypesInView(view)) [views addObject:view];
+            if ([[view objectForKey:@"CollectionType"] isEqual:@"livetv"]) live = YES;
         }
+        [self setLiveAvailable:live];
         [self fetchHomeRows:generation views:views];
     }];
 }
@@ -794,7 +911,8 @@ static NSString *JFSize(unsigned long long bytes) {
     NSUInteger row = 5;
     for (NSDictionary *view in views) {
         if ([JFTypesInView(view) isEqualToString:@"Playlist"]  // no "recently added" for these
-            || [JFTypesInView(view) isEqualToString:@"BoxSet"]) {
+            || [JFTypesInView(view) isEqualToString:@"BoxSet"]
+            || [JFTypesInView(view) isEqualToString:@"TvChannel"]) {
             finish(row++, nil, JFShapeSquare, nil, nil);
             continue;
         }
@@ -856,6 +974,11 @@ static NSString *JFSize(unsigned long long bytes) {
 - (NSString *)titleForItem:(NSDictionary *)it {
     NSString *name = [it objectForKey:@"Name"];
     NSString *type = [it objectForKey:@"Type"];
+    if ([type isEqualToString:@"TvChannel"]) {
+        id number = [it objectForKey:@"Number"];
+        return [number isKindOfClass:[NSString class]] && [number length]
+            ? [NSString stringWithFormat:@"%@   %@", number, name] : name;
+    }
     if ([type isEqualToString:@"Episode"]) {
         NSNumber *s = [it objectForKey:@"ParentIndexNumber"];
         NSNumber *e = [it objectForKey:@"IndexNumber"];
@@ -878,8 +1001,67 @@ static NSString *JFSize(unsigned long long bytes) {
     return name;
 }
 
+static NSDate *JFServerDate(id text) {  // "2026-12-22T07:29:58.0000000Z"
+    static NSDateFormatter *parse;
+    if (!parse) {
+        parse = [[NSDateFormatter alloc] init];
+        parse.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+        parse.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+        parse.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss";  // the server's fractions of a second are cut off
+    }
+    return [text isKindOfClass:[NSString class]] && [text length] >= 19
+        ? [parse dateFromString:[text substringToIndex:19]] : nil;
+}
+
+// "7:29 AM–8:00 AM" in the iPad's time zone, with the weekday when it isn't today.
+static NSString *JFTimeRange(NSDictionary *program) {
+    static NSDateFormatter *clock, *day;
+    if (!clock) {
+        clock = [[NSDateFormatter alloc] init];
+        clock.timeStyle = NSDateFormatterShortStyle;
+        clock.dateStyle = NSDateFormatterNoStyle;
+        day = [[NSDateFormatter alloc] init];
+        day.dateFormat = @"EEE";
+    }
+    NSDate *from = JFServerDate([program objectForKey:@"StartDate"]);
+    NSDate *to = JFServerDate([program objectForKey:@"EndDate"]);
+    if (!from || !to) return nil;
+    NSString *when = [NSString stringWithFormat:@"%@–%@", [clock stringFromDate:from], [clock stringFromDate:to]];
+    NSDateFormatter *dates = [[NSDateFormatter alloc] init];
+    dates.dateFormat = @"yyyyMMdd";
+    if (![[dates stringFromDate:from] isEqualToString:[dates stringFromDate:[NSDate date]]]) {
+        when = [NSString stringWithFormat:@"%@ %@", [day stringFromDate:from], when];
+    }
+    return when;
+}
+
+static BOOL JFOnNow(NSDictionary *program) {
+    NSDate *from = JFServerDate([program objectForKey:@"StartDate"]), *to = JFServerDate([program objectForKey:@"EndDate"]);
+    NSDate *now = [NSDate date];
+    return from && to && [from compare:now] != NSOrderedDescending && [to compare:now] == NSOrderedDescending;
+}
+
+// "Skeem Saam  ·  7:29 AM–8:00 AM"
+- (NSString *)programmeLineForChannel:(NSDictionary *)channel {
+    NSDictionary *program = [channel objectForKey:@"CurrentProgram"];
+    if (![program isKindOfClass:[NSDictionary class]]) return @"No programme information";
+    NSString *when = JFTimeRange(program);
+    return when ? [NSString stringWithFormat:@"%@  ·  %@", [program objectForKey:@"Name"], when]
+                : [program objectForKey:@"Name"];
+}
+
 - (NSString *)subtitleForItem:(NSDictionary *)it {
     NSString *type = [it objectForKey:@"Type"];
+    if ([type isEqualToString:@"TvChannel"]) {
+        return [it objectForKey:@"JFGuideHeader"] ? @"Watch live" : [self programmeLineForChannel:it];
+    }
+    if ([type isEqualToString:@"Program"]) {
+        NSString *when = JFTimeRange(it);
+        id about = [it objectForKey:@"Overview"];
+        NSString *line = [about isKindOfClass:[NSString class]] ? about : @"";
+        if (JFOnNow(it)) when = [@"Now  ·  " stringByAppendingString:when ? when : @""];
+        return [line length] ? [NSString stringWithFormat:@"%@  ·  %@", when, line] : when;
+    }
     if ([type isEqualToString:@"Series"]) return @"TV series";
     if ([type isEqualToString:@"Playlist"]) return @"Playlist";
     if ([type isEqualToString:@"BoxSet"]) return @"Collection";
@@ -1001,6 +1183,7 @@ static NSString *JFSize(unsigned long long bytes) {
 }
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    if ([self isLiveGrid]) return 0;  // the timeline is drawn over the table
     if (_series) return [[[_seasons objectAtIndex:_season] objectForKey:@"count"] integerValue];
     if (_mode == JFModeHome) return [_sections count];
     if (_mode == JFModeGrid) return ([_items count] + [self columns] - 1) / [self columns];
@@ -1011,6 +1194,7 @@ static NSString *JFSize(unsigned long long bytes) {
     if (_mode == JFModeHome) return [self shelfCellForRow:ip.row];
     if (_mode == JFModeGrid) return [self posterCellForRow:ip.row];
     if (_series) return [self episodeCellFor:[self itemAt:ip]];
+    if ([self isLiveTV]) return [self liveCellFor:[_items objectAtIndex:ip.row]];
     static NSString *cid = @"ItemCell";
     UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:cid];
     if (!cell) {
@@ -1109,6 +1293,14 @@ static NSString *JFSize(unsigned long long bytes) {
             for (JFPosterTile *tile in [(JFPosterCell *)cell tiles]) {
                 if (!tile.hidden && [tile.imageKey isEqualToString:key]) [tile setImage:image];
             }
+        } else if ([self isLiveTV]) {
+            if (p.row >= (NSInteger)[_items count]) continue;
+            NSString *imageId = nil;
+            BOOL logo = NO;
+            if ([[self liveArtKeyFor:[_items objectAtIndex:p.row] imageId:&imageId logo:&logo] isEqualToString:key]) {
+                cell.imageView.image = [self thumb:image logo:logo];
+                [cell setNeedsLayout];
+            }
         } else if (_series) {
             if ([[@"still:" stringByAppendingString:[[self itemAt:p] objectForKey:@"Id"]] isEqualToString:key]) {
                 cell.imageView.image = [self still:image];
@@ -1159,6 +1351,104 @@ static NSString *JFSize(unsigned long long bytes) {
     return result;
 }
 
+// Where a channel or programme row gets its picture: the channel's own logo if the server has one,
+// else the programme's picture. Returns the cache key, or nil (and a badge is drawn instead).
+- (NSString *)liveArtKeyFor:(NSDictionary *)it imageId:(NSString **)imageId logo:(BOOL *)logo {
+    NSString *type = [it objectForKey:@"Type"];
+    NSDictionary *program = [type isEqualToString:@"Program"] ? it : [it objectForKey:@"CurrentProgram"];
+    if ([type isEqualToString:@"TvChannel"] && [[it objectForKey:@"ImageTags"] objectForKey:@"Primary"]) {
+        *imageId = [it objectForKey:@"Id"];
+        *logo = YES;
+        return [@"logo:" stringByAppendingString:*imageId];
+    }
+    // A channel row in the guide is the channel itself; only its logo would do there.
+    if ([[it objectForKey:@"JFGuideHeader"] boolValue]) return nil;
+    if ([program isKindOfClass:[NSDictionary class]] && [[program objectForKey:@"ImageTags"] objectForKey:@"Primary"]) {
+        *imageId = [program objectForKey:@"Id"];
+        *logo = NO;
+        return [@"prog:" stringByAppendingString:*imageId];
+    }
+    return nil;
+}
+
+// A small rounded tile with the channel number, for when there is no picture.
+- (UIImage *)badgeForItem:(NSDictionary *)it {
+    static NSMutableDictionary *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    id number = [it objectForKey:@"Number"];
+    NSString *text = [number isKindOfClass:[NSString class]] && [number length] ? number : @"TV";
+    if ([it objectForKey:@"JFChannel"]) text = @"TV";
+    UIImage *badge = [cache objectForKey:text];
+    if (badge) return badge;
+    CGSize size = CGSizeMake(96, 54);
+    UIGraphicsBeginImageContextWithOptions(size, YES, 0);
+    [[UIColor colorWithWhite:0.063 alpha:1] setFill];
+    UIRectFill(CGRectMake(0, 0, size.width, size.height));
+    UIBezierPath *tile = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height)
+                                                    cornerRadius:6];
+    [[UIColor colorWithRed:0.16 green:0.26 blue:0.44 alpha:1] setFill];
+    [tile fill];
+    [[UIColor colorWithWhite:1 alpha:0.9] set];
+    UIFont *font = [UIFont boldSystemFontOfSize:text.length > 2 ? 22 : 28];
+    CGSize t = [text sizeWithFont:font];
+    [text drawInRect:CGRectMake(0, (size.height - t.height) / 2, size.width, t.height) withFont:font
+       lineBreakMode:(NSLineBreakMode)0 alignment:(NSTextAlignment)1];
+    badge = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [cache setObject:badge forKey:text];
+    return badge;
+}
+
+// A picture fitted to the row's small frame: programme pictures fill it, logos sit inside it.
+- (UIImage *)thumb:(UIImage *)image logo:(BOOL)logo {
+    CGSize size = CGSizeMake(96, 54);
+    UIGraphicsBeginImageContextWithOptions(size, YES, 0);
+    [[UIColor colorWithWhite:(logo ? 0.2 : 0.15) alpha:1] setFill];
+    UIRectFill(CGRectMake(0, 0, size.width, size.height));
+    if (image.size.width > 0 && image.size.height > 0) {
+        CGRect box = logo ? CGRectInset(CGRectMake(0, 0, size.width, size.height), 6, 6) : CGRectMake(0, 0, size.width, size.height);
+        CGFloat scale = logo ? MIN(box.size.width / image.size.width, box.size.height / image.size.height)
+                             : MAX(box.size.width / image.size.width, box.size.height / image.size.height);
+        CGSize drawn = CGSizeMake(image.size.width * scale, image.size.height * scale);
+        [image drawInRect:CGRectMake(box.origin.x + (box.size.width - drawn.width) / 2,
+                                     box.origin.y + (box.size.height - drawn.height) / 2, drawn.width, drawn.height)];
+    }
+    UIImage *result = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return result;
+}
+
+// Channels and guide rows: light lettering on the dark page, as on the other pages.
+- (UITableViewCell *)liveCellFor:(NSDictionary *)it {
+    UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:@"Live"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"Live"];
+        cell.textLabel.textColor = [UIColor whiteColor];
+        cell.textLabel.backgroundColor = [UIColor clearColor];
+        cell.detailTextLabel.textColor = [UIColor colorWithWhite:0.62 alpha:1];
+        cell.detailTextLabel.backgroundColor = [UIColor clearColor];
+        cell.detailTextLabel.numberOfLines = 2;
+        cell.selectionStyle = UITableViewCellSelectionStyleGray;
+    }
+    BOOL head = [[it objectForKey:@"JFGuideHeader"] boolValue];
+    cell.textLabel.font = head ? [UIFont boldSystemFontOfSize:19] : [UIFont systemFontOfSize:17];
+    cell.textLabel.text = [self titleForItem:it];
+    cell.detailTextLabel.text = [self subtitleForItem:it];
+    cell.accessoryType = UITableViewCellAccessoryNone;
+
+    NSString *imageId = nil;
+    BOOL logo = NO;
+    NSString *key = [self liveArtKeyFor:it imageId:&imageId logo:&logo];
+    UIImage *image = key ? [_posters objectForKey:key] : nil;
+    if (image) {
+        cell.imageView.image = [self thumb:image logo:logo];
+    } else {
+        cell.imageView.image = [self badgeForItem:it];
+        if (key) [self loadImageForKey:key type:@"Primary" itemId:imageId width:192 height:108];
+    }
+    return cell;
+}
+
 - (UITableViewCell *)episodeCellFor:(NSDictionary *)it {
     UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:@"Episode"];
     if (!cell) {
@@ -1185,6 +1475,10 @@ static NSString *JFSize(unsigned long long bytes) {
 // Plain tables paint cells white unless told here.
 - (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip {
     if (_series) cell.backgroundColor = [UIColor colorWithWhite:0.063 alpha:1];
+    if ([self isLiveTV] && ip.row < (NSInteger)[_items count]) {  // the guide's channel rows stand out from their programmes
+        BOOL head = [[[self itemAt:ip] objectForKey:@"JFGuideHeader"] boolValue];
+        cell.backgroundColor = [UIColor colorWithWhite:(head ? 0.16 : 0.063) alpha:1];
+    }
 }
 
 #pragma mark - Home page
@@ -1264,6 +1558,10 @@ static NSString *JFSize(unsigned long long bytes) {
             NSString *key = iid, *title = [self titleForItem:it];
             if (_gridShape == JFShapeSquare) {
                 BOOL album = [[it objectForKey:@"Type"] isEqualToString:@"MusicAlbum"];
+                BOOL song = [[it objectForKey:@"Type"] isEqualToString:@"Audio"];
+                // A song found by search shows its album's cover.
+                id albumId = [it objectForKey:@"AlbumId"];
+                if (song && [albumId isKindOfClass:[NSString class]]) iid = albumId;
                 key = [@"square:" stringByAppendingString:iid];
                 title = [it objectForKey:@"Name"];
                 // Under an artist's own page the year says more than their name again.
@@ -1273,7 +1571,21 @@ static NSString *JFSize(unsigned long long bytes) {
                     subtitle = !_artist ? [self subtitleForItem:it]
                         : ([year isKindOfClass:[NSNumber class]] ? [year stringValue] : @"");
                 }
+                if (song) {
+                    NSArray *artists = [it objectForKey:@"Artists"];
+                    subtitle = [artists count] ? [artists componentsJoinedByString:@", "] : @"";
+                }
                 [tile setSubtitle:subtitle];
+            } else {
+                // An episode found by search shows its show's poster, with the show's name under it.
+                BOOL episode = [[it objectForKey:@"Type"] isEqualToString:@"Episode"];
+                id series = [it objectForKey:@"SeriesId"];
+                if (episode && [series isKindOfClass:[NSString class]]) {
+                    iid = series;
+                    key = series;
+                }
+                id show = [it objectForKey:@"SeriesName"];
+                [tile setSubtitle:(episode && [show isKindOfClass:[NSString class]]) ? show : nil];
             }
             BOOL square = _gridShape == JFShapeSquare;
             [self fillTile:tile item:it title:title key:key type:@"Primary" itemId:iid
@@ -1352,6 +1664,14 @@ static NSString *JFSize(unsigned long long bytes) {
     if ([it objectForKey:@"CollectionType"]) {
         ItemListViewController *library = [[ItemListViewController alloc] initForView:it];
         [self.navigationController pushViewController:library animated:YES];
+    } else if ([[it objectForKey:@"Type"] isEqualToString:@"TvChannel"]) {
+        [self playChannel:it];
+    } else if ([[it objectForKey:@"Type"] isEqualToString:@"Program"]) {
+        if (JFOnNow(it)) {
+            [self playChannel:[it objectForKey:@"JFChannel"]];
+            return;
+        }
+        [self showProgramDetails:it];  // later programmes can't be watched yet
     } else if ([[it objectForKey:@"Type"] isEqualToString:@"Series"]) {
         ItemListViewController *eps = [[ItemListViewController alloc] initForSeries:it];
         [self.navigationController pushViewController:eps animated:YES];
@@ -1372,6 +1692,9 @@ static NSString *JFSize(unsigned long long bytes) {
                            [NSPredicate predicateWithFormat:@"Type == %@", @"Audio"]];
         [[JFPlayer shared] playTracks:tracks startingAt:[tracks indexOfObjectIdenticalTo:it]];
         [self showNowPlaying];
+    } else if ([[it objectForKey:@"Type"] isEqualToString:@"Audio"] && [_searchBar.text length]) {
+        [[JFPlayer shared] playTracks:[NSArray arrayWithObject:it] startingAt:0];  // the list mixes in albums
+        [self showNowPlaying];
     } else if ([[it objectForKey:@"Type"] isEqualToString:@"Audio"]) {
         [[JFPlayer shared] playTracks:_items startingAt:index];
         [self showNowPlaying];
@@ -1386,6 +1709,7 @@ static NSString *JFSize(unsigned long long bytes) {
 
 // Swipe a row to mark it watched or unwatched.
 - (BOOL)tableView:(UITableView *)tv canEditRowAtIndexPath:(NSIndexPath *)ip {
+    if ([self isLiveTV]) return NO;
     return _mode == JFModeList && (_playlist || [self isDownloads] || ![self isMusic:[self itemAt:ip]]);
 }
 
@@ -1510,6 +1834,37 @@ static NSString *JFSize(unsigned long long bytes) {
 }
 
 // Straight into an episode, with the preferred languages and no questions.
+- (void)showProgramDetails:(NSDictionary *)it {
+    id about = [it objectForKey:@"Overview"];
+    NSString *message = [NSString stringWithFormat:@"%@\n%@", [[it objectForKey:@"JFChannel"] objectForKey:@"Name"],
+                         JFTimeRange(it)];
+    if ([about isKindOfClass:[NSString class]] && [about length]) message = [message stringByAppendingFormat:@"\n\n%@", about];
+    [[[UIAlertView alloc] initWithTitle:[it objectForKey:@"Name"] message:message delegate:nil
+                      cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+}
+
+// A live channel has to be opened on the server first; it has no position to resume.
+- (void)playChannel:(NSDictionary *)channel {
+    if (_preparing) return;
+    _preparing = YES;
+    [_spinner startAnimating];
+    [[JFClient shared] fetchLiveSourceForChannel:[channel objectForKey:@"Id"]
+                                      completion:^(id source, NSError *error) {
+        _preparing = NO;
+        [_spinner stopAnimating];
+        if (error || !source) {
+            [self showError:error ? [error localizedDescription] : @"This channel isn't available right now."];
+            return;
+        }
+        NSMutableDictionary *live = [channel mutableCopy];
+        [live setObject:[source objectForKey:@"Id"] forKey:@"JFLiveSource"];
+        if ([[source objectForKey:@"LiveStreamId"] isKindOfClass:[NSString class]]) {
+            [live setObject:[source objectForKey:@"LiveStreamId"] forKey:@"JFLiveStream"];
+        }
+        [self playItem:live from:0];
+    }];
+}
+
 - (void)playNext:(NSDictionary *)it {
     NSTimeInterval start = [self resumePositionForItem:it];
     if ([[JFDownloads shared] isCompleteItemId:[it objectForKey:@"Id"]]) {
@@ -1540,6 +1895,12 @@ static NSString *JFSize(unsigned long long bytes) {
 
     NSURL *url = [[JFDownloads shared] playbackURLForItemId:[it objectForKey:@"Id"]];  // saved copy first
     if (!url) url = [[JFClient shared] streamURLForItem:it playSessionId:_playSessionId];
+    if ([[it objectForKey:@"Type"] isEqualToString:@"TvChannel"]) {
+        // A channel goes through the iPad's own relay, which hands the player a live window. Jellyfin's
+        // playlist only grows, and iOS 5's player stops after the first few pieces when given that.
+        NSURL *relay = [JFLiveProxy startWithMasterURL:url];
+        if (relay) url = relay;
+    }
     MPMoviePlayerViewController *vc = [[MPMoviePlayerViewController alloc] initWithContentURL:url];
     _player = vc.moviePlayer;
     _player.movieSourceType = MPMovieSourceTypeStreaming;
@@ -1684,6 +2045,16 @@ static NSString *JFSize(unsigned long long bytes) {
 }
 
 - (void)report:(JFPlaybackEvent)event paused:(BOOL)paused completion:(JFCompletion)done {
+    if ([[_playing objectForKey:@"Type"] isEqualToString:@"TvChannel"]) {  // nothing to resume or mark watched
+        if (event == JFPlaybackStopped) {
+            // Otherwise the server keeps converting the channel, and holding its tuner, for about a minute.
+            [[JFClient shared] stopEncodingForPlaySession:_playSessionId
+                                               completion:(done ? done : ^(id result, NSError *error) {})];
+        } else if (done) {
+            done(nil, nil);
+        }
+        return;
+    }
     [[JFClient shared] reportPlayback:event
                                itemId:[_playing objectForKey:@"Id"]
                         playSessionId:_playSessionId
