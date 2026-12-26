@@ -6,4 +6,6 @@
 @interface JFLiveProxy : NSObject
 // Starts relaying the given master playlist and returns the address for the player, or nil on failure.
 + (NSURL *)startWithMasterURL:(NSURL *)master;
+// Stops the active relay and closes its listener and accepted sockets.
++ (void)stop;
 @end

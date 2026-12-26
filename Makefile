@@ -5,7 +5,7 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = JellyOld
 
-JellyOld_FILES = main.m AppDelegate.m JFClient.m LoginViewController.m ItemListViewController.m JFPlayer.m NowPlayingViewController.m JFPosterCell.m JFDownloads.m JFLocalServer.m JFOptionsViewController.m JFSubtitles.m JFPrefs.m JFSettingsViewController.m JFUpNext.m JFDetailView.m JFBrowseBar.m JFPlaylistPicker.m JFGuideView.m JFLiveProxy.m IntroViewController.m
+JellyOld_FILES = main.m AppDelegate.m JFClient.m LoginViewController.m ItemListViewController.m JFPlayer.m NowPlayingViewController.m JFPosterCell.m JFDownloads.m JFDownloadStream.m JFLocalServer.m JFOptionsViewController.m JFSubtitles.m JFPrefs.m JFSettingsViewController.m JFUpNext.m JFDetailView.m JFBrowseBar.m JFPlaylistPicker.m JFGuideView.m JFLiveProxy.m IntroViewController.m
 JellyOld_FRAMEWORKS = UIKit Foundation CoreGraphics MediaPlayer AVFoundation CoreMedia QuartzCore
 JellyOld_CFLAGS = -fobjc-arc
 # The 8.4 SDK predates current clang module support.

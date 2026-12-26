@@ -19,6 +19,8 @@ static long JFOrder(NSDictionary *episode) {
     void (^_play)(NSDictionary *);
     UIAlertView *_alert;
     NSTimer *_timer;
+    NSUInteger _generation;
+    BOOL _cancelled;
     int _left;
 }
 
@@ -50,13 +52,19 @@ static long JFOrder(NSDictionary *episode) {
 }
 
 - (void)offerAfter:(NSDictionary *)episode play:(void (^)(NSDictionary *))play {
+    _generation++;
+    NSUInteger generation = _generation;
+    _cancelled = NO;
+    _play = nil;
+    _next = nil;
     NSString *series = [episode objectForKey:@"SeriesId"];
     if (![[episode objectForKey:@"Type"] isEqual:@"Episode"] || !series) return;
     _play = [play copy];
     [[JFClient shared] fetchEpisodesForSeries:series completion:^(id items, NSError *error) {
+        if (generation != _generation || _cancelled) return;
         _next = error ? [self savedEpisodeAfter:episode] : [self nextAfter:episode inList:items];
         // The video player is still sliding away; an alert during that has caused crashes.
-        if (_next) [self performSelector:@selector(ask) withObject:nil afterDelay:1.0];
+        if (_next && !_cancelled) [self performSelector:@selector(ask) withObject:nil afterDelay:1.0];
     }];
 }
 
@@ -67,6 +75,7 @@ static long JFOrder(NSDictionary *episode) {
 }
 
 - (void)ask {
+    if (_cancelled || !_next) return;
     _left = kSeconds;
     _alert = [[UIAlertView alloc] initWithTitle:@"Up Next" message:[self message] delegate:self
                               cancelButtonTitle:@"Cancel" otherButtonTitles:@"Play Now", nil];
@@ -76,6 +85,7 @@ static long JFOrder(NSDictionary *episode) {
 }
 
 - (void)tick {
+    if (_cancelled) return;
     if (--_left > 0) {
         _alert.message = [self message];
         return;
@@ -85,21 +95,40 @@ static long JFOrder(NSDictionary *episode) {
 }
 
 - (void)alertView:(UIAlertView *)alert clickedButtonAtIndex:(NSInteger)index {
+    if (_cancelled || alert != _alert) return;
     [self finish:(index != alert.cancelButtonIndex)];
 }
 
 - (void)finish:(BOOL)playIt {
+    _generation++;
+    NSUInteger generation = _generation;
+    _cancelled = YES;
     [_timer invalidate];
     _timer = nil;
     _alert.delegate = nil;
     _alert = nil;
-    if (!playIt) return;
-    void (^play)(NSDictionary *) = _play;
+    void (^play)(NSDictionary *) = [_play copy];
     NSDictionary *next = _next;
-    // Let the alert go first.
+    _play = nil;
+    _next = nil;
+    if (!playIt || !play || !next) return;
+    // Let the alert go first, but do not play if the offer was cancelled during the delay.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        play(next);
+        if (generation == _generation) play(next);
     });
+}
+
+- (void)cancel {
+    _generation++;
+    _cancelled = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [_timer invalidate];
+    _timer = nil;
+    _alert.delegate = nil;
+    [_alert dismissWithClickedButtonIndex:_alert.cancelButtonIndex animated:NO];
+    _alert = nil;
+    _play = nil;
+    _next = nil;
 }
 
 @end

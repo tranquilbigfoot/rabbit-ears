@@ -3,6 +3,10 @@
 
 typedef void (^JFCompletion)(id result, NSError *error);
 
+extern NSString *const JFClientSessionChanged;
+// Posted synchronously before credentials change, while the previous session can still be stopped.
+extern NSString *const JFClientSessionWillChange;
+
 // Minimal Jellyfin API client. Uses only APIs available on iOS 5
 // (NSURLConnection, NSJSONSerialization) and avoids dictionary subscripting.
 @interface JFClient : NSObject
@@ -16,7 +20,10 @@ typedef void (^JFCompletion)(id result, NSError *error);
 
 - (void)loadSaved;
 - (BOOL)isLoggedIn;
+- (NSString *)accountKey;   // normalized server + user ID, or nil when logged out
 - (void)logout;
+// Invalidates pending sign-in/Quick Connect callbacks without clearing an already committed session.
+- (void)cancelAuthentication;
 
 // Quick Connect: start returns Code and Secret; check reports whether the code has been approved.
 - (void)startQuickConnectWithServer:(NSString *)server completion:(JFCompletion)done;

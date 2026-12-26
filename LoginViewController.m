@@ -206,11 +206,14 @@ enum { kFieldSection, kSignInSection, kQuickSection };
     [self.view endEditing:YES];
     _status.text = @"";
     [self setBusy:YES];
+    NSUInteger attempt = ++_attempt;
     [[JFClient shared] loginWithServer:_server.text user:_user.text password:_pass.text
                             completion:^(id result, NSError *error) {
+        if (attempt != _attempt) return;
         [self setBusy:NO];
-        if (error) _status.text = [error localizedDescription];
-        else [self showLibrary];
+        if (error) {
+            if ([error code] != NSURLErrorCancelled) _status.text = [error localizedDescription];
+        } else [self showLibrary];
     }];
 }
 
@@ -272,6 +275,7 @@ enum { kFieldSection, kSignInSection, kQuickSection };
 
 - (void)cancelQuickConnect {
     _attempt++;
+    [[JFClient shared] cancelAuthentication];
     [_poll invalidate];
     _poll = nil;
     _code = nil;

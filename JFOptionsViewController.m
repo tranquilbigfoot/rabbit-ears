@@ -3,9 +3,27 @@
 
 // The last choice is remembered by language (see JFPrefs), so the next episode is already set up.
 
+static BOOL JFNumberLike(id value) {
+    return [value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSString class]];
+}
+
+static BOOL JFValidStreamNumbers(NSDictionary *stream) {
+    NSArray *keys = [NSArray arrayWithObjects:@"Index", @"SampleRate", @"BitDepth",
+                      @"IsTextSubtitleStream", nil];
+    for (NSString *key in keys) {
+        id value = [stream objectForKey:key];
+        if (value && !JFNumberLike(value)) return NO;
+    }
+    return YES;
+}
+
 static NSArray *JFStreams(NSDictionary *source, NSString *type) {
     NSMutableArray *found = [NSMutableArray array];
-    for (NSDictionary *stream in [source objectForKey:@"MediaStreams"]) {
+    if (![source isKindOfClass:[NSDictionary class]]) return found;
+    id streams = [source objectForKey:@"MediaStreams"];
+    if (![streams isKindOfClass:[NSArray class]]) return found;
+    for (id stream in streams) {
+        if (![stream isKindOfClass:[NSDictionary class]] || !JFValidStreamNumbers(stream)) continue;
         if ([[stream objectForKey:@"Type"] isEqual:type]) [found addObject:stream];
     }
     return found;
@@ -58,6 +76,7 @@ static NSInteger JFPick(NSArray *streams, NSString *language, id serverDefault) 
                 done:(void (^)(NSString *, NSInteger, BOOL))done {
     self = [super initWithStyle:UITableViewStyleGrouped];
     if (!self) return nil;
+    if (![source isKindOfClass:[NSDictionary class]]) source = nil;
     _audio = JFStreams(source, @"Audio");
     _subtitles = JFStreams(source, @"Subtitle");
     _resumeLabel = [resume copy];
@@ -95,13 +114,20 @@ static NSInteger JFPick(NSArray *streams, NSString *language, id serverDefault) 
     *textSubtitle = -1;
     if (_audioRow < (NSInteger)[_audio count]) {
         NSDictionary *stream = [_audio objectAtIndex:_audioRow];
-        [params appendFormat:@"&AudioStreamIndex=%d", [[stream objectForKey:@"Index"] intValue]];
+        id index = [stream objectForKey:@"Index"];
+        if (JFNumberLike(index)) [params appendFormat:@"&AudioStreamIndex=%d", [index intValue]];
     }
     if (_subtitleRow > 0) {
         NSDictionary *stream = [_subtitles objectAtIndex:_subtitleRow - 1];
-        int index = [[stream objectForKey:@"Index"] intValue];
+        id indexValue = [stream objectForKey:@"Index"];
+        id textValue = [stream objectForKey:@"IsTextSubtitleStream"];
+        if (!JFNumberLike(indexValue) || (textValue && !JFNumberLike(textValue))) {
+            [params appendString:@"&SubtitleStreamIndex=-1"];
+            return params;
+        }
+        int index = [indexValue intValue];
         // Text is drawn by the app; only picture-based subtitles have to be burned in by the server.
-        if ([[stream objectForKey:@"IsTextSubtitleStream"] boolValue]) {
+        if ([textValue boolValue]) {
             *textSubtitle = index;
             [params appendString:@"&SubtitleStreamIndex=-1"];
         } else {

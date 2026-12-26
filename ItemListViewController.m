@@ -17,6 +17,15 @@
 #import <MediaPlayer/MediaPlayer.h>
 
 @interface ItemListViewController () <UIAlertViewDelegate, UISearchBarDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate>
+- (NSUInteger)beginPlaybackIntent;
+- (BOOL)canContinuePlaybackIntent:(NSUInteger)generation;
+- (void)teardownMoviePlayer;
+- (void)invalidatePlaybackForRemoval;
+- (void)clientSessionWillChange:(NSNotification *)notification;
+- (void)clientSessionChanged:(NSNotification *)notification;
+- (void)report:(JFPlaybackEvent)event paused:(BOOL)paused item:(NSDictionary *)item
+  playSessionId:(NSString *)playSessionId position:(NSTimeInterval)position completion:(JFCompletion)done;
+- (void)removeSubtitles;
 @end
 
 // How the screen is showing its items.
@@ -92,6 +101,12 @@ static NSDictionary *JFSection(NSString *title, NSArray *items, JFShape shape) {
 
     // Current playback
     MPMoviePlayerController *_player;
+    MPMoviePlayerViewController *_movieController;
+    NSUInteger _playbackGeneration;  // invalidates superseded lookups/options/alerts
+    NSUInteger _playerGeneration;    // identifies the active player's timer and callbacks
+    NSUInteger _resumeGeneration;
+    UIAlertView *_resumeAlert;
+    BOOL _playbackInvalidated;       // removed or signed out; never revive old callbacks
     NSDictionary *_playing;          // item being played, or waiting on the resume prompt
     NSString *_playSessionId;
     NSTimer *_timer;
@@ -232,6 +247,10 @@ static NSDictionary *JFSection(NSString *title, NSArray *items, JFShape shape) {
     }
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(downloadsChanged)
                                                  name:JFDownloadsChanged object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(clientSessionWillChange:)
+                                                 name:JFClientSessionWillChange object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(clientSessionChanged:)
+                                                 name:JFClientSessionChanged object:nil];
     _rowPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowHeld:)];
     [self.tableView addGestureRecognizer:_rowPress];
     if (_movie || _series || _collection) {
@@ -252,6 +271,10 @@ static NSDictionary *JFSection(NSString *title, NSArray *items, JFShape shape) {
 }
 
 - (void)dealloc {
+    [_upNext cancel];
+    [_timer invalidate];
+    [_captionTimer invalidate];
+    _resumeAlert.delegate = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -927,6 +950,7 @@ static NSString *JFSize(unsigned long long bytes) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    _playbackInvalidated = NO;
     if (_appeared) [self updateDetail];
     if (_appeared && (_items || _sections)) {
         [self.tableView reloadData];  // the iPad may have been rotated while this was covered
@@ -939,6 +963,25 @@ static NSString *JFSize(unsigned long long bytes) {
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [_browse dismiss];
+    if (self.isBeingDismissed || self.isMovingFromParentViewController) {
+        [self invalidatePlaybackForRemoval];
+    }
+}
+
+- (void)didMoveToParentViewController:(UIViewController *)parent {
+    [super didMoveToParentViewController:parent];
+    // setViewControllers: can remove a covered controller without the usual disappearance flags.
+    if (!parent) [self invalidatePlaybackForRemoval];
+}
+
+- (void)clientSessionWillChange:(NSNotification *)notification {
+    // Stop live encoding before logout/authentication clears the old credentials.
+    [self invalidatePlaybackForRemoval];
+}
+
+- (void)clientSessionChanged:(NSNotification *)notification {
+    _generation++;  // list replies from the previous account are no longer usable
+    [self invalidatePlaybackForRemoval];
 }
 
 - (void)updateNowPlayingButton {
@@ -1738,12 +1781,76 @@ static BOOL JFOnNow(NSDictionary *program) {
 
 #pragma mark - Playback
 
+- (NSUInteger)beginPlaybackIntent {
+    _playbackGeneration++;
+    _preparing = NO;
+    [_spinner stopAnimating];
+    [_upNext cancel];
+    _upNext = nil;
+    return _playbackGeneration;
+}
+
+- (BOOL)canContinuePlaybackIntent:(NSUInteger)generation {
+    if (_playbackInvalidated || generation != _playbackGeneration) return NO;
+    UINavigationController *nav = self.navigationController;
+    // A removed controller can have a nil navigation controller while retained by a callback.
+    return nav != nil && nav.topViewController == self;
+}
+
+- (void)teardownMoviePlayer {
+    MPMoviePlayerController *oldPlayer = _player;
+    NSDictionary *oldPlaying = _playing;
+    NSString *oldPlaySessionId = [_playSessionId copy];
+    NSTimeInterval oldPosition = _position;
+    if (oldPlayer && oldPlaying && [oldPlaySessionId length]) {
+        // The finish notification may never arrive when a player is replaced or removed.
+        if ([[oldPlaying objectForKey:@"Type"] isEqualToString:@"TvChannel"]) {
+            [self report:JFPlaybackStopped paused:NO item:oldPlaying playSessionId:oldPlaySessionId
+                position:oldPosition completion:nil];
+        } else if ([[JFDownloads shared] isCompleteItemId:[oldPlaying objectForKey:@"Id"]]) {
+            [[JFDownloads shared] setPosition:oldPosition forItemId:[oldPlaying objectForKey:@"Id"]];
+        } else {
+            [self report:JFPlaybackStopped paused:NO item:oldPlaying playSessionId:oldPlaySessionId
+                position:oldPosition completion:nil];
+        }
+    }
+    [_timer invalidate];
+    _timer = nil;
+    _resumeGeneration = 0;
+    _resumeAlert.delegate = nil;
+    [_resumeAlert dismissWithClickedButtonIndex:_resumeAlert.cancelButtonIndex animated:NO];
+    _resumeAlert = nil;
+    if ([[oldPlaying objectForKey:@"Type"] isEqualToString:@"TvChannel"]) [JFLiveProxy stop];
+    _player = nil;
+    if (oldPlayer) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:MPMoviePlayerPlaybackDidFinishNotification
+                                                  object:oldPlayer];
+        [oldPlayer stop];
+    }
+    MPMoviePlayerViewController *oldController = _movieController;
+    _movieController = nil;
+    if (oldController) [self dismissMoviePlayerViewControllerAnimated];
+    [self removeSubtitles];
+}
+
+- (void)invalidatePlaybackForRemoval {
+    _playbackInvalidated = YES;
+    [self beginPlaybackIntent];
+    [self teardownMoviePlayer];
+    _resumeGeneration = 0;
+    _playing = nil;
+    _playSessionId = nil;
+}
+
 // Looks up the video's tracks, then calls back with nil if there is nothing to choose.
 - (void)lookUpTracks:(NSDictionary *)it then:(void (^)(NSDictionary *source))then {
     if (_preparing) return;
+    NSUInteger generation = _playbackGeneration;
     _preparing = YES;
     [_spinner startAnimating];
     [[JFClient shared] fetchMediaSourceForItemId:[it objectForKey:@"Id"] completion:^(id source, NSError *error) {
+        if (![self canContinuePlaybackIntent:generation]) return;
         _preparing = NO;
         [_spinner stopAnimating];
         if (error) {
@@ -1767,12 +1874,14 @@ static BOOL JFOnNow(NSDictionary *program) {
 }
 
 - (void)chooseStartForItem:(NSDictionary *)it {
+    NSUInteger generation = [self beginPlaybackIntent];
     // A downloaded copy already has its tracks fixed.
     if ([[JFDownloads shared] isCompleteItemId:[it objectForKey:@"Id"]]) {
         [self askResumeForItem:it];
         return;
     }
     [self lookUpTracks:it then:^(NSDictionary *source) {
+        if (![self canContinuePlaybackIntent:generation]) return;
         if (!source) {
             [self askResumeForItem:it];
             return;
@@ -1781,10 +1890,12 @@ static BOOL JFOnNow(NSDictionary *program) {
         NSString *label = resume > 0 ? [@"Resume from " stringByAppendingString:[self timeString:resume]] : nil;
         JFOptionsViewController *options = [[JFOptionsViewController alloc]
             initWithSource:source action:@"Play" resume:label done:^(NSString *params, NSInteger subtitle, BOOL wantsResume) {
+            if (![self canContinuePlaybackIntent:generation]) return;
             NSDictionary *chosen = [self item:it withStreams:params subtitle:subtitle source:source];
             if ([JFPrefs asksForTracks]) [self playItem:chosen from:(wantsResume ? resume : 0)];
             else [self askResumeForItem:chosen];
         }];
+        if (![self canContinuePlaybackIntent:generation]) return;
         if ([JFPrefs asksForTracks]) [options presentFrom:self];
         else [options useDefaults];
     }];
@@ -1817,20 +1928,30 @@ static BOOL JFOnNow(NSDictionary *program) {
         return;
     }
     _playing = it;
-    UIAlertView *a = [[UIAlertView alloc] initWithTitle:[it objectForKey:@"Name"]
+    _resumeGeneration = _playbackGeneration;
+    _resumeAlert.delegate = nil;
+    [_resumeAlert dismissWithClickedButtonIndex:_resumeAlert.cancelButtonIndex animated:NO];
+    _resumeAlert = [[UIAlertView alloc] initWithTitle:[it objectForKey:@"Name"]
                                                 message:nil
                                                delegate:self
                                       cancelButtonTitle:@"Cancel"
                                       otherButtonTitles:
                       [@"Resume from " stringByAppendingString:[self timeString:resume]],
                       @"Start from beginning", nil];
-    [a show];
+    [_resumeAlert show];
 }
 
 - (void)alertView:(UIAlertView *)alert clickedButtonAtIndex:(NSInteger)index {
+    if (alert != _resumeAlert || _resumeGeneration != _playbackGeneration) return;
+    NSUInteger generation = _resumeGeneration;
+    NSDictionary *item = _playing;
+    _resumeAlert.delegate = nil;
+    _resumeAlert = nil;
+    _resumeGeneration = 0;
     if (index == alert.cancelButtonIndex) return;
+    if (![self canContinuePlaybackIntent:generation]) return;
     BOOL resume = (index == alert.firstOtherButtonIndex);
-    [self playItem:_playing from:(resume ? [self resumePositionForItem:_playing] : 0)];
+    [self playItem:item from:(resume ? [self resumePositionForItem:item] : 0)];
 }
 
 // Straight into an episode, with the preferred languages and no questions.
@@ -1845,19 +1966,21 @@ static BOOL JFOnNow(NSDictionary *program) {
 
 // A live channel has to be opened on the server first; it has no position to resume.
 - (void)playChannel:(NSDictionary *)channel {
-    if (_preparing) return;
+    NSUInteger generation = [self beginPlaybackIntent];
     _preparing = YES;
     [_spinner startAnimating];
     [[JFClient shared] fetchLiveSourceForChannel:[channel objectForKey:@"Id"]
                                       completion:^(id source, NSError *error) {
+        if (![self canContinuePlaybackIntent:generation]) return;
         _preparing = NO;
         [_spinner stopAnimating];
-        if (error || !source) {
+        id sourceId = [source isKindOfClass:[NSDictionary class]] ? [source objectForKey:@"Id"] : nil;
+        if (error || ![sourceId isKindOfClass:[NSString class]] || ![sourceId length]) {
             [self showError:error ? [error localizedDescription] : @"This channel isn't available right now."];
             return;
         }
         NSMutableDictionary *live = [channel mutableCopy];
-        [live setObject:[source objectForKey:@"Id"] forKey:@"JFLiveSource"];
+        [live setObject:sourceId forKey:@"JFLiveSource"];
         if ([[source objectForKey:@"LiveStreamId"] isKindOfClass:[NSString class]]) {
             [live setObject:[source objectForKey:@"LiveStreamId"] forKey:@"JFLiveStream"];
         }
@@ -1866,25 +1989,32 @@ static BOOL JFOnNow(NSDictionary *program) {
 }
 
 - (void)playNext:(NSDictionary *)it {
+    NSUInteger generation = [self beginPlaybackIntent];
     NSTimeInterval start = [self resumePositionForItem:it];
     if ([[JFDownloads shared] isCompleteItemId:[it objectForKey:@"Id"]]) {
         [self playItem:it from:start];
         return;
     }
     [self lookUpTracks:it then:^(NSDictionary *source) {
+        if (![self canContinuePlaybackIntent:generation]) return;
         if (!source) {
             [self playItem:it from:start];
             return;
         }
         JFOptionsViewController *options = [[JFOptionsViewController alloc]
             initWithSource:source action:@"Play" resume:nil done:^(NSString *params, NSInteger subtitle, BOOL resume) {
+            if (![self canContinuePlaybackIntent:generation]) return;
             [self playItem:[self item:it withStreams:params subtitle:subtitle source:source] from:start];
         }];
-        [options useDefaults];
+        if ([self canContinuePlaybackIntent:generation]) [options useDefaults];
     }];
 }
 
 - (void)playItem:(NSDictionary *)it from:(NSTimeInterval)start {
+    UINavigationController *nav = self.navigationController;
+    if (_playbackInvalidated || !nav || nav.topViewController != self) return;
+    NSUInteger generation = [self beginPlaybackIntent];
+    [self teardownMoviePlayer];
     [[JFPlayer shared] stop];  // don't play music over a video
     _playing = it;
     _playSessionId = [NSString stringWithFormat:@"jellyold%lld",
@@ -1892,16 +2022,29 @@ static BOOL JFOnNow(NSDictionary *program) {
     _position = start;
     _resumeAt = start;
     _ticks = 0;
+    _playerGeneration = generation;
 
     NSURL *url = [[JFDownloads shared] playbackURLForItemId:[it objectForKey:@"Id"]];  // saved copy first
     if (!url) url = [[JFClient shared] streamURLForItem:it playSessionId:_playSessionId];
-    if ([[it objectForKey:@"Type"] isEqualToString:@"TvChannel"]) {
+    BOOL live = [[it objectForKey:@"Type"] isEqualToString:@"TvChannel"];
+    if (live && url) {
         // A channel goes through the iPad's own relay, which hands the player a live window. Jellyfin's
         // playlist only grows, and iOS 5's player stops after the first few pieces when given that.
-        NSURL *relay = [JFLiveProxy startWithMasterURL:url];
-        if (relay) url = relay;
+        // Never fall back to the remote URL: that would bypass both the relay's origin checks and live window.
+        url = [JFLiveProxy startWithMasterURL:url];
+    }
+    if (!url) {
+        if (live && [_playSessionId length]) {
+            [self report:JFPlaybackStopped paused:NO item:_playing playSessionId:_playSessionId
+                position:_position completion:nil];
+        }
+        _playing = nil;
+        _playSessionId = nil;
+        [self showError:@"This item doesn't have a playable stream."];
+        return;
     }
     MPMoviePlayerViewController *vc = [[MPMoviePlayerViewController alloc] initWithContentURL:url];
+    _movieController = vc;
     _player = vc.moviePlayer;
     _player.movieSourceType = MPMovieSourceTypeStreaming;
     if (start > 0) _player.initialPlaybackTime = start;
@@ -1915,7 +2058,8 @@ static BOOL JFOnNow(NSDictionary *program) {
 
     [self report:JFPlaybackStarted paused:NO completion:nil];
     _timer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
-                                            selector:@selector(playbackTick) userInfo:nil repeats:YES];
+                                            selector:@selector(playbackTick:)
+                                            userInfo:[NSNumber numberWithUnsignedInteger:generation] repeats:YES];
 }
 
 #pragma mark - Subtitles
@@ -1929,14 +2073,15 @@ static BOOL JFOnNow(NSDictionary *program) {
     }
     NSURL *url = [[JFClient shared] subtitleURLForItem:it];
     if (!url) return;
-    NSString *session = _playSessionId;
+    NSUInteger generation = _playerGeneration;
     [NSURLConnection sendAsynchronousRequest:[NSURLRequest requestWithURL:url
                                                               cachePolicy:NSURLRequestUseProtocolCachePolicy
                                                           timeoutInterval:120]  // may need extracting first
                                        queue:[NSOperationQueue mainQueue]
                            completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
-        if (!_player || session != _playSessionId) return;  // that playback has ended
-        if (!error && [(NSHTTPURLResponse *)response statusCode] == 200) [self startSubtitles:data];
+        if (!_player || generation != _playerGeneration) return;  // that playback has ended
+        if (!error && [response isKindOfClass:[NSHTTPURLResponse class]]
+            && [(NSHTTPURLResponse *)response statusCode] == 200) [self startSubtitles:data];
     }];
 }
 
@@ -1972,7 +2117,9 @@ static BOOL JFOnNow(NSDictionary *program) {
     [self showCaptionBar];
 
     _captionTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 target:self
-                                                   selector:@selector(captionTick) userInfo:nil repeats:YES];
+                                                   selector:@selector(captionTick:)
+                                                   userInfo:[NSNumber numberWithUnsignedInteger:_playerGeneration]
+                                                   repeats:YES];
 }
 
 - (UIButton *)captionButton:(NSString *)title x:(CGFloat)x width:(CGFloat)width action:(SEL)action {
@@ -2013,7 +2160,8 @@ static BOOL JFOnNow(NSDictionary *program) {
 - (void)captionsEarlier { [self nudgeCaptions:-0.5]; }
 - (void)captionsLater { [self nudgeCaptions:0.5]; }
 
-- (void)captionTick {
+- (void)captionTick:(NSTimer *)timer {
+    if (timer != _captionTimer || [[timer userInfo] unsignedIntegerValue] != _playerGeneration || !_player) return;
     NSTimeInterval t = _player.currentPlaybackTime;
     NSString *text = (t > 0 && !_captionsOff) ? [_cues textAtTime:t - _captionDelay] : @"";
     UIView *video = _caption.superview;
@@ -2045,10 +2193,16 @@ static BOOL JFOnNow(NSDictionary *program) {
 }
 
 - (void)report:(JFPlaybackEvent)event paused:(BOOL)paused completion:(JFCompletion)done {
-    if ([[_playing objectForKey:@"Type"] isEqualToString:@"TvChannel"]) {  // nothing to resume or mark watched
-        if (event == JFPlaybackStopped) {
+    [self report:event paused:paused item:_playing playSessionId:_playSessionId
+        position:_position completion:done];
+}
+
+- (void)report:(JFPlaybackEvent)event paused:(BOOL)paused item:(NSDictionary *)item
+  playSessionId:(NSString *)playSessionId position:(NSTimeInterval)position completion:(JFCompletion)done {
+    if ([[item objectForKey:@"Type"] isEqualToString:@"TvChannel"]) {  // nothing to resume or mark watched
+        if (event == JFPlaybackStopped && [playSessionId length]) {
             // Otherwise the server keeps converting the channel, and holding its tuner, for about a minute.
-            [[JFClient shared] stopEncodingForPlaySession:_playSessionId
+            [[JFClient shared] stopEncodingForPlaySession:playSessionId
                                                completion:(done ? done : ^(id result, NSError *error) {})];
         } else if (done) {
             done(nil, nil);
@@ -2056,15 +2210,16 @@ static BOOL JFOnNow(NSDictionary *program) {
         return;
     }
     [[JFClient shared] reportPlayback:event
-                               itemId:[_playing objectForKey:@"Id"]
-                        playSessionId:_playSessionId
-                             position:_position
+                               itemId:[item objectForKey:@"Id"]
+                        playSessionId:playSessionId
+                             position:position
                                paused:paused
                            completion:(done ? done : ^(id result, NSError *error) {})];
 }
 
 // Runs every second: remember the position, and report it every 10 seconds.
-- (void)playbackTick {
+- (void)playbackTick:(NSTimer *)timer {
+    if (timer != _timer || [[timer userInfo] unsignedIntegerValue] != _playerGeneration || !_player) return;
     MPMoviePlaybackState state = _player.playbackState;
     if (state != MPMoviePlaybackStatePlaying && state != MPMoviePlaybackStatePaused) return;
     NSTimeInterval t = _player.currentPlaybackTime;
@@ -2084,43 +2239,72 @@ static BOOL JFOnNow(NSDictionary *program) {
 }
 
 - (void)playbackFinished:(NSNotification *)n {
+    MPMoviePlayerController *finishedPlayer = [n object];
+    if (!_player || finishedPlayer != _player) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:MPMoviePlayerPlaybackDidFinishNotification
+                                                  object:finishedPlayer];
+        return;
+    }
+    NSUInteger intentGeneration = _playbackGeneration;
+    NSUInteger playerGeneration = _playerGeneration;
+    BOOL callbacksCurrent = intentGeneration == playerGeneration;
+    NSDictionary *finishedItem = _playing;
+    NSString *finishedPlaySessionId = [_playSessionId copy];
+    NSTimeInterval finishedPosition = _position;
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                     name:MPMoviePlayerPlaybackDidFinishNotification
-                                                  object:[n object]];
+                                                  object:finishedPlayer];
     [_timer invalidate];
     _timer = nil;
     [self removeSubtitles];
 
     int reason = [[[n userInfo] objectForKey:MPMoviePlayerPlaybackDidFinishReasonUserInfoKey] intValue];
     // A dropped stream can also report "ended", so only trust it close to the real end.
-    NSTimeInterval duration = [[_playing objectForKey:@"RunTimeTicks"] longLongValue] / 10000000.0;
-    if (reason == MPMovieFinishReasonPlaybackEnded && duration > 0 && _position > duration * 0.9) {
-        _position = duration;
+    NSTimeInterval duration = [[finishedItem objectForKey:@"RunTimeTicks"] longLongValue] / 10000000.0;
+    if (reason == MPMovieFinishReasonPlaybackEnded && duration > 0 && finishedPosition > duration * 0.9) {
+        finishedPosition = duration;
     }
-    if ([[JFDownloads shared] isCompleteItemId:[_playing objectForKey:@"Id"]]) {
+    _position = finishedPosition;
+    if ([[JFDownloads shared] isCompleteItemId:[finishedItem objectForKey:@"Id"]]) {
         // Saved locally too, so it works with no server; passed on when there is one.
-        [[JFDownloads shared] setPosition:_position forItemId:[_playing objectForKey:@"Id"]];
-        [self fetchItems];
+        [[JFDownloads shared] setPosition:finishedPosition forItemId:[finishedItem objectForKey:@"Id"]];
+        if (callbacksCurrent && playerGeneration == _playerGeneration
+            && intentGeneration == _playbackGeneration) [self fetchItems];
     } else {
-        [self report:JFPlaybackStopped paused:NO completion:^(id result, NSError *error) {
-            [self fetchItems];
+        [self report:JFPlaybackStopped paused:NO item:finishedItem
+            playSessionId:finishedPlaySessionId position:finishedPosition completion:^(id result, NSError *error) {
+            if (callbacksCurrent && playerGeneration == _playerGeneration
+                && intentGeneration == _playbackGeneration) [self fetchItems];
         }];
     }
+    if ([[finishedItem objectForKey:@"Type"] isEqualToString:@"TvChannel"]) [JFLiveProxy stop];
     _player = nil;
+    _movieController = nil;
+    _playing = nil;
+    _playSessionId = nil;
 
     // Only when it ran to the end, not when closed with Done.
-    if (reason == MPMovieFinishReasonPlaybackEnded && duration > 0 && _position >= duration
-        && [JFPrefs autoplaysNext]) {
+    if (reason == MPMovieFinishReasonPlaybackEnded && duration > 0 && finishedPosition >= duration
+        && intentGeneration == playerGeneration && [JFPrefs autoplaysNext]) {
         _upNext = [[JFUpNext alloc] init];
-        [_upNext offerAfter:_playing play:^(NSDictionary *next) { [self playNext:next]; }];
+        ItemListViewController *__weak weakSelf = self;
+        [_upNext offerAfter:finishedItem play:^(NSDictionary *next) {
+            ItemListViewController *strong = weakSelf;
+            if (!strong || intentGeneration != strong->_playbackGeneration
+                || playerGeneration != strong->_playerGeneration) return;
+            [strong playNext:next];
+        }];
     }
 
     if (reason == MPMovieFinishReasonPlaybackError) {
-        // MPMoviePlayerViewController dismisses itself. Dismissing it again here, or showing an
-        // alert while it is still animating away, is the suspected cause of a crash.
-        [self performSelector:@selector(showError:)
-                   withObject:@"Playback failed. Check the Jellyfin server's ffmpeg log."
-                   afterDelay:1.0];
+        // MPMoviePlayerViewController dismisses itself. Do not show a stale error over a newer player.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (callbacksCurrent && intentGeneration == _playbackGeneration
+                && playerGeneration == _playerGeneration) {
+                [self showError:@"Playback failed. Check the Jellyfin server's ffmpeg log."];
+            }
+        });
     }
 }
 
